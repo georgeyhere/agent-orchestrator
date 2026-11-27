@@ -135,8 +135,9 @@ func gitTree(ctx context.Context, repo, base string) (string, fstest.MapFS, erro
 func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	global := []string{"--no-pager", "--no-optional-locks", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-C", repo}
-	cmd := aoprocess.CommandContext(ctx, "git", append(global, args...)...)
+	argv := make([]string, 0, 8+len(args))
+	argv = append(argv, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false", "-C", repo)
+	cmd := aoprocess.CommandContext(ctx, "git", append(argv, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer

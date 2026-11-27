@@ -118,7 +118,7 @@ func TestSpecRenderAndValidation(t *testing.T) {
 	}
 	for name, args := range map[string]map[string]string{
 		"empty document": {"document": " "},
-		"unknown field":  {"document": "goal: g\nacceptence: []\n"},
+		"unknown field":  {"document": "goal: g\nacceptance_criteria: []\n"},
 		"unknown task":   {"document": exampleBrief(t), "task": "nope"},
 	} {
 		if _, err := service.Execute(context.Background(), "project", specRequest(t, "spec-render", args)); err == nil {
