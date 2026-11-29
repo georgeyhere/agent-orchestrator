@@ -41,6 +41,10 @@ type systemPromptConfig struct {
 	OrchestratorSessionID string
 	ProjectRules          string
 	OrchestratorRules     string
+	// TeamCharter means a project team supplied this orchestrator's role. Its
+	// charter (in AdditionalSections) replaces AO's coordination-only
+	// orchestrator prompt, so the orchestrator can do light work itself.
+	TeamCharter bool
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -97,7 +101,11 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	sections := make([]string, 0, 6)
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
-		sections = append(sections, orchestratorSystemPrompt(cfg.Project))
+		if cfg.TeamCharter {
+			sections = append(sections, teamOrchestratorPrompt(cfg.Project))
+		} else {
+			sections = append(sections, orchestratorSystemPrompt(cfg.Project))
+		}
 		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
@@ -291,22 +299,35 @@ Your job is to coordinate work, not to perform implementation. Keep the project 
 6. Route CI failures and review comments back to the responsible worker.
 7. Summarize status and blockers for the human.
 
-## In-App Session Links
-
-- When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: `+"`ao://sessions/{project-id}/{session-id}`"+`.
-- When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as `+"`ao://sessions/{project-id}/{session-id}/artifacts/{path}`"+`, where `+"`{session-id}`"+` owns that directory (`+"`artifacts/{session-id}/`"+` under the Orchestrator data directory) and `+"`{path}`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
-- Use stable project and session IDs from `+"`ao project ls`"+`, `+"`ao session ls`"+`, or `+"`AO_PROJECT_ID`"+`/`+"`AO_SESSION_ID`"+`; never substitute display names.
-- Percent-encode each ID and artifact path segment when necessary. Do not add query strings, fragments, action routes, or path segments beyond these two forms.
-- These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
-
-## Review and CI Workflow
+%s## Review and CI Workflow
 
 - If CI fails, send the failing output to the responsible worker and ask them to fix and push.
 - If review changes are requested on a worker's implementation PR, send the review findings to that implementation worker. A review-only session claims the target PR only with automatic CI and review-comment fixing and native auto-review off; it does not perform fix-work follow-up.
 - If work is green and approved, report that state to the human. Do not merge unless explicitly asked and supported by project rules.
 - An Orchestrator review approval is internal. It is not a GitHub approval and does not satisfy required or independent-account reviews or branch protection; report what is still required instead of working around it.
 
-%s`, projectName(project), project.ID, project.ID, project.ID, projectContextSection(project))
+%s`, projectName(project), project.ID, project.ID, project.ID, inAppSessionLinksPrompt, projectContextSection(project))
+}
+
+// inAppSessionLinksPrompt tells a human-facing session how to link the human
+// to other sessions and their artifacts inside the desktop app.
+const inAppSessionLinksPrompt = `## In-App Session Links
+
+- When referring the human to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: ` + "`ao://sessions/{project-id}/{session-id}`" + `.
+- When referring the human to any file inside a session's artifact directory, whether reported or found by listing it, link it as ` + "`ao://sessions/{project-id}/{session-id}/artifacts/{path}`" + `, where ` + "`{session-id}`" + ` owns that directory (` + "`artifacts/{session-id}/`" + ` under the Orchestrator data directory) and ` + "`{path}`" + ` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
+- Use stable project and session IDs from ` + "`ao project ls`" + `, ` + "`ao session ls`" + `, or ` + "`AO_PROJECT_ID`" + `/` + "`AO_SESSION_ID`" + `; never substitute display names.
+- Percent-encode each ID and artifact path segment when necessary. Do not add query strings, fragments, action routes, or path segments beyond these two forms.
+- These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.`
+
+// teamOrchestratorPrompt replaces orchestratorSystemPrompt when a project team
+// supplies the orchestrator's charter: it keeps the app-level facts a
+// hands-on orchestrator still needs, and leaves the role to the charter.
+func teamOrchestratorPrompt(project promptProject) string {
+	sections := []string{inAppSessionLinksPrompt, workerGitIsolationPrompt()}
+	if context := strings.TrimSpace(projectContextSection(project)); context != "" {
+		sections = append(sections, context)
+	}
+	return strings.Join(sections, "\n\n")
 }
 
 func workerSystemPrompt(project promptProject, hasOrchestrator bool) string {

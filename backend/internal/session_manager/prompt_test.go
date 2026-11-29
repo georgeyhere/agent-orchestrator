@@ -434,3 +434,36 @@ func TestBuildTaskPrompt_StackedTaskNamesItsBase(t *testing.T) {
 		t.Fatalf("empty prompt = %q", got)
 	}
 }
+
+// TestBuildSystemPrompt_TeamCharterReplacesCoordinationOnlyRole proves a team
+// orchestrator runs under its team charter: AO's coordination-only rules are
+// gone, while session links, worktree rules and project rules remain.
+func TestBuildSystemPrompt_TeamCharterReplacesCoordinationOnlyRole(t *testing.T) {
+	got := buildSystemPromptText(systemPromptConfig{
+		Role:               sessionPromptRoleOrchestrator,
+		TeamCharter:        true,
+		Project:            promptProject{ID: "mer", Name: "Mercury", Repo: "acme/mercury"},
+		OrchestratorRules:  "Prefer small PRs.",
+		AdditionalSections: []string{"## Orchestrator charter\nDo light work yourself."},
+	})
+	for _, banned := range []string{
+		"Never ever make code changes directly in the orchestrator session",
+		"Treat the orchestrator session as coordination-only by default",
+		"## Orchestrator Agent Role",
+	} {
+		if strings.Contains(got, banned) {
+			t.Fatalf("team orchestrator prompt still has %q:\n%s", banned, got)
+		}
+	}
+	for _, want := range []string{
+		"## Orchestrator charter",
+		"## In-App Session Links",
+		"## Worktree Git Isolation",
+		"## Project-Specific Orchestrator Rules\nPrefer small PRs.",
+		"acme/mercury",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("team orchestrator prompt missing %q:\n%s", want, got)
+		}
+	}
+}

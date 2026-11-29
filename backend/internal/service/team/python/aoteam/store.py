@@ -25,7 +25,7 @@ NOT_NOTICE = "NOT " + NOTICE
 
 DEFAULT_ROLES = {
     "planner": ("planner", "Work with the user to clarify mission objectives, scope, constraints, acceptance criteria, and an execution plan. Maintain revisioned mission drafts through draft-create and draft-update. Ask focused questions in your conversation. Only the Principal releases a draft for execution. Do not assign execution tasks or approve missions."),
-    "orchestrator": ("orchestrator", "Coordinate project chiefs. Define missions and acceptance criteria. Review evidence and give final mission signoff or request changes. You may also supervise workers directly: assign tasks only to staffed direct reports, review each submission, then record mission results and explicit final signoff."),
+    "orchestrator": ("orchestrator", "Work with the Principal as the project's main chat: do light work yourself and split larger work into threads or missions. Coordinate project chiefs. Define missions and acceptance criteria. Review evidence and give final mission signoff or request changes. You may also supervise workers directly: assign tasks only to staffed direct reports, review each submission, then record mission results and explicit final signoff."),
     "chief": ("chief", "Drive your mission to completion. Assign bounded tasks to workers, resolve blockers, verify their results, and submit the mission for orchestrator review."),
     "worker": ("worker", "Complete your assigned tasks, verify the result, and report precise evidence to your supervisor: your chief, or your orchestrator on a directly supervised mission. Escalate blockers promptly."),
     "thread": ("thread", "Work directly with the Principal on the ask that started this thread, in your own conversation. There is no chief, roster, or sign-off: explore, decide with the Principal, make the changes, and report what you did and how you verified it. Ask in the conversation when the direction is unclear."),
@@ -74,7 +74,7 @@ CREATE INDEX IF NOT EXISTS inbox ON messages(recipient, acknowledged_at, seq);
 CREATE TABLE IF NOT EXISTS threads (
  id TEXT PRIMARY KEY, agent TEXT NOT NULL UNIQUE REFERENCES agents(id), title TEXT NOT NULL,
  prompt TEXT NOT NULL, bootstrap TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
- draft TEXT REFERENCES drafts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+ draft TEXT REFERENCES drafts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, creator TEXT);
 CREATE TABLE IF NOT EXISTS events (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL,
  kind TEXT NOT NULL, payload TEXT NOT NULL);
@@ -98,7 +98,8 @@ class Store:
                                                 ("missions", "supervisor", "TEXT REFERENCES agents(id)"),
                                                 ("drafts", "supervisor", "TEXT REFERENCES agents(id)"),
                                                 ("agents", "model", "TEXT"),
-                                                ("drafts", "thread", "TEXT")):
+                                                ("drafts", "thread", "TEXT"),
+                                                ("threads", "creator", "TEXT")):
                 if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
             if version and version[0] in {"1", "2"}:

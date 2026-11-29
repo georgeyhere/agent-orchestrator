@@ -78,7 +78,7 @@ RULES = {
     "mission.submit": rule("submit mission results for final signoff", PRINCIPAL, "mission.supervisor"),
     "mission.review": rule("give final mission signoff or request changes", PRINCIPAL, "mission.orchestrator"),
     "mission.block": rule("block or unblock a mission", PRINCIPAL, "mission.supervisor", "mission.orchestrator"),
-    "thread.create": rule("start a thread", PRINCIPAL),
+    "thread.create": rule("start a thread", PRINCIPAL, "orchestrator"),
     "thread.close": rule("close or reopen a thread", PRINCIPAL),
     "thread.promote": rule("promote a thread into a mission draft", PRINCIPAL),
     "context.broadcast": rule("tell running agents to reload their team context", PRINCIPAL, "orchestrator"),
