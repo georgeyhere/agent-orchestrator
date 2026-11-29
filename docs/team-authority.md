@@ -30,7 +30,9 @@ Execution authority flows from the Principal to the orchestrator to
 supervisors (chiefs, or the orchestrator on directly supervised missions) to
 workers. The planner facilitates planning and has no execution authority.
 Thread agents sit outside this chain: each works directly with the Principal,
-has no supervisor, and holds no execution authority over other agents. The
+has no supervisor, and holds no execution authority over other agents. A thread
+the orchestrator split out of the main chat reports its result to the
+orchestrator by mail. The
 Principal's decision takes precedence.
 
 ## Rules
@@ -61,7 +63,7 @@ for example revision checks or "a chief may only create workers under itself".
 | `mission.submit` | Submit mission results for final signoff | the Principal, the mission's supervisor |
 | `mission.review` | Give final mission signoff or request changes | the Principal, the mission's orchestrator |
 | `mission.block` | Block or unblock a mission | the Principal, the mission's supervisor, the mission's orchestrator |
-| `thread.create` | Start a thread | the Principal |
+| `thread.create` | Start a thread | the Principal, any orchestrator |
 | `thread.close` | Close or reopen a thread | the Principal |
 | `thread.promote` | Promote a thread into a mission draft | the Principal |
 | `context.broadcast` | Tell running agents to reload their team context | the Principal, any orchestrator |

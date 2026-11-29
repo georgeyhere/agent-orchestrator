@@ -5,10 +5,14 @@
 - **Project.** A folder plus its datashard area: the repository AO manages and
   the llmwiki namespace bound to it by `.llmwiki.json`. Every agent works under
   one project.
-- **Orchestrator.** The project's primary agent and main thread. It
-  coordinates the team, gives final mission sign-off, and backfills datashard
-  edits agents leave behind.
-- **Threads.** Loose work, started by the Principal from one ask. A thread is a
+- **Orchestrator.** The project's primary agent and main chat, like a
+  top-level Claude chat. It does light work itself in that chat (editing,
+  running commands, committing, opening PRs) and splits larger work out into
+  threads or missions. It also gives final mission sign-off and backfills
+  datashard edits agents leave behind. See
+  [The orchestrator charter](#the-orchestrator-charter).
+- **Threads.** Loose work, started from one ask by the Principal or by the
+  orchestrator. A thread is a
   single worker with no supervisor, roster, or sign-off that talks to the rest
   of the team through the mailbox. The Principal picks its agent.
 - **Missions.** Longer-running, hardened work. A mission is defined with the
@@ -38,6 +42,33 @@ Chiefs use AO's native worker runtime. Their team tier defines their authority i
 the workflow. Each project team has one orchestrator, optionally one planner, and
 any number of chiefs and workers. Custom roles have a fixed tier and their own
 standing instructions.
+## The orchestrator charter
+
+A team orchestrator runs under the team's orchestrator charter instead of AO's
+built-in coordination-only orchestrator prompt. The charter makes it the
+Principal's main chat:
+
+- **Light work happens in the chat.** The orchestrator reads and edits code,
+  runs commands and tests, commits, pushes, and opens pull requests from its
+  own worktree and branch, the same way a top-level Claude chat does.
+- **Larger work is split out.** When work is bigger than a quick change, would
+  run long, can run in parallel, or needs its own review trail, the orchestrator
+  starts a thread (`thread-create`) or a mission (`draft-create` for the
+  Principal to release, or `mission-create`). It tells the Principal where to
+  follow it.
+- **Threads it starts report back.** A thread records its `creator`. One the
+  orchestrator started is told to mail the orchestrator its result or blocker.
+  Closing, reopening, and promoting threads stay with the Principal.
+
+The rest of the orchestrator's standing instructions are unchanged: the
+project's `orchestratorRules`, in-app session links, worktree Git isolation,
+the team protocol, and its memory policy. A plain AO orchestrator in a project
+without a team keeps AO's coordination-only prompt.
+
+Each project has one orchestrator, so there is one main chat per project. For
+more parallel conversations, start threads: each is its own chat with its own
+agent.
+
 ## Choose the agent
 
 The Principal chooses the agent for every thread and every team agent, so each
@@ -233,7 +264,8 @@ planner's draft. Only the Principal promotes.
 | `thread-reopen` | `thread` |
 | `thread-promote` | `thread`, `draft`, optional `objective`, `criteria`, `supervisor` |
 
-Only the Principal starts, closes, reopens, or promotes threads.
+The Principal or the orchestrator starts threads. Only the Principal closes,
+reopens, or promotes them.
 
 ## Configure the project organization
 

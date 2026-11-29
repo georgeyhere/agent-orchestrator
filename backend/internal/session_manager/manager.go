@@ -6457,6 +6457,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		}
 		if instructions != "" {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, instructions)
+			// A team orchestrator runs under the team's charter, not AO's coordination-only role.
+			cfg.TeamCharter = kind == domain.KindOrchestrator
 		}
 	}
 

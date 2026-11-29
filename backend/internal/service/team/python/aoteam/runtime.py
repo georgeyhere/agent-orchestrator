@@ -34,6 +34,19 @@ CREATE TABLE IF NOT EXISTS memory_operations (
 """
 
 
+# The orchestrator is the project's main chat, like a top-level Claude chat. It
+# replaces AO's coordination-only orchestrator prompt for team projects.
+ORCHESTRATOR_CHARTER = """
+## Orchestrator charter
+You are the project's main chat with the Principal, {principal}, like a top-level Claude chat. Work in this conversation by default.
+Do light work yourself in this session: read and edit code, run commands and tests, commit, push, and open pull requests from your own worktree and branch. Verify what you change before you report it.
+Split work out when it is larger than a quick change, would run for a long time, can run in parallel with other work, or needs its own review trail:
+- A thread for loose, self-contained work: thread-create(thread,prompt,title,provider,mode,model). It runs as its own agent, starts with the project's datashard context, and reports to you through the mailbox. Give it the whole ask; it cannot see this conversation.
+- A mission for longer, hardened work with acceptance criteria, staffing, reviews and sign-off: draft it with draft-create for the Principal to release, or create it directly with mission-create, staffed with a chief (or yourself as supervisor) and workers.
+Use the harness and model the Principal asked for, if any. Tell the Principal when you split work out and where to follow it. Prefer threads and missions over plain `ao spawn` workers, so the work stays on the team's org chart and mailbox.
+"""
+
+
 class Team:
     def __init__(self, request):
         self.request = request
@@ -183,20 +196,23 @@ class Team:
         policy = wiki.path("POLICY.md").read_text(encoding="utf-8")
         if item["tier"] == "thread":
             with self.store.connect() as db:
-                thread = db.execute("SELECT bootstrap,draft,prompt FROM threads WHERE agent=?", (agent,)).fetchone()
+                thread = db.execute("SELECT bootstrap,draft,prompt,creator FROM threads WHERE agent=?", (agent,)).fetchone()
             if refresh:
                 # A context update rebuilds the snapshot from current memory; the stored one stays as started.
                 context = thread_module.bootstrap_context(self, thread[2] if thread else "")
             else:
                 context = (thread[0] if thread else "") if bootstrap else "Shown at session start; it has not changed."
-            return thread_module.instructions(self, agent, role, principal, policy, context, thread[1] if thread else None)
+            return thread_module.instructions(self, agent, role, principal, policy, context,
+                                              thread[1] if thread else None, thread[3] if thread else None)
         protocol = Path(__file__).with_name("protocol.md").read_text(encoding="utf-8")
         context = self.mission_context(agent) if bootstrap else "Shown at session start. Search memory for anything newer."
-        return (f"\n## Project team role\nYour team identity is {agent}, tier {item['tier']}, role {item['role']}, supervisor {item['parent']}. The Principal is {principal['name']}.\n"
+        charter = ORCHESTRATOR_CHARTER.format(principal=principal["name"]) if item["tier"] == "orchestrator" else ""
+        return (charter + f"\n## Project team role\nYour team identity is {agent}, tier {item['tier']}, role {item['role']}, supervisor {item['parent']}. The Principal is {principal['name']}.\n"
                 + role["instructions"] + "\n" + permissions_for(item["tier"]) + protocol + "\n## Project memory policy\n" + policy
                 + "\nUse `ao team status` and `ao team inbox` to inspect actionable work. "
                 "Use `ao team act OPERATION --file arguments.json` for team actions. "
                 "The operations are role-add(role,tier,instructions), agent-add(agent,role,parent,provider,mode,model), "
+                "thread-create(thread,prompt,title,provider,mode,model) for the orchestrator, "
                 "mission-create(mission,supervisor,objective,criteria), task-assign(task,mission,worker,objective), "
                 "submit(kind,record,revision,result,evidence), review(kind,record,revision,approve,feedback), "
                 "send(recipient,subject,body,key), ack(message), block(kind,record,revision,reason), unblock(kind,record,revision), "

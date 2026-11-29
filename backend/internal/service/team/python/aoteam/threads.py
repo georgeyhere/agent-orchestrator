@@ -80,8 +80,10 @@ class Threads:
             request_id = "team-" + hashlib.sha256((self.team.request["project_id"] + "/" + thread).encode()).hexdigest()
             db.execute("INSERT INTO native_agents(agent,request_id,mode) VALUES (?,?,?)", (thread, request_id, mode))
             stamp = now()
-            db.execute("INSERT INTO threads(id,agent,title,prompt,bootstrap,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
-                       (thread, thread, title, prompt, bootstrap, stamp, stamp))
+            # creator is the orchestrator that split this work out, or NULL when the Principal started it.
+            creator = None if decision.principal else actor
+            db.execute("INSERT INTO threads(id,agent,title,prompt,bootstrap,created_at,updated_at,creator) VALUES (?,?,?,?,?,?,?,?)",
+                       (thread, thread, title, prompt, bootstrap, stamp, stamp, creator))
             self.store.record(db, decision, "thread.created", {"id": thread, "title": title, "provider": provider, "mode": mode, "model": model})
             return self.store.get(db, "threads", thread)
 
@@ -153,15 +155,18 @@ class Threads:
             return s.get(db, "drafts", draft)
 
 
-def instructions(team, agent, item, principal, policy, bootstrap, draft=None):
+def instructions(team, agent, item, principal, policy, bootstrap, draft=None, creator=None):
     # item is the agent's role definition; bootstrap is the stored context snapshot;
-    # draft names the mission draft this thread was promoted into, if any.
+    # draft names the mission draft this thread was promoted into, if any;
+    # creator is the orchestrator that started the thread, if it was not the Principal.
     """The standing instructions for a thread agent: flat, with the project context it started with."""
     from .authority import permissions_for
+    started = (f"The orchestrator, {creator}, split this work out of the Principal's main chat. When you finish or get blocked, "
+               f"send {creator} the result or blocker with send(recipient,subject,body).\n") if creator else ""
     promoted = (f"The Principal promoted this thread into mission draft {draft}. You are the draft's author: keep refining it "
                 "with the Principal through draft-update. Execution starts only when the Principal releases it.\n") if draft else ""
     return (f"\n## Project thread\nYour team identity is {agent}, a thread working directly with the Principal, {principal['name']}. "
-            "There is no supervisor, roster, or sign-off for this work.\n" + promoted + item["instructions"] + "\n"
+            "There is no supervisor, roster, or sign-off for this work.\n" + started + promoted + item["instructions"] + "\n"
             + permissions_for("thread")
             + "\n## Project memory\nThis project's knowledge lives in its datashard. Search it before substantial work with "
             "memory-search or memory-context, and record durable decisions, findings, and their evidence with memory-write. "

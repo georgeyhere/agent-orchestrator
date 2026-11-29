@@ -735,11 +735,12 @@ class TeamTests(unittest.TestCase):
         self.assertNotIn(bootstrap, prompt)
         self.assertFalse(Team(self.request | {"operation": "wake", "arguments": {"agent": "explore-export"}}).execute()["needed"])
 
-    def test_threads_are_started_only_by_the_principal_through_thread_create(self):
+    def test_threads_are_started_by_the_principal_or_orchestrator_through_thread_create(self):
         with self.assertRaisesRegex(ContractError, "thread-create"):
             self.action("agent-add", {"agent": "sneaky", "role": "thread"})
-        with self.assertRaisesRegex(ContractError, "Only the Principal"):
-            self.action("thread-create", {"thread": "agent-thread", "prompt": "Do something"}, "orch")
+        for agent in ("chief", "worker"):
+            with self.assertRaisesRegex(ContractError, "Only the Principal, any orchestrator"):
+                self.action("thread-create", {"thread": "agent-thread", "prompt": "Do something"}, agent)
         self.start_thread()
         with self.assertRaisesRegex(ContractError, "already in use"):
             self.action("thread-create", {"thread": "worker", "prompt": "Collide"})
@@ -942,6 +943,30 @@ class TeamTests(unittest.TestCase):
         self.assertIn('"model": "claude-opus-5-5"', promoted[0]["payload"])
         text = Team(self.request | {"operation": "instructions", "arguments": {"agent": "explore-export"}}).execute()["text"]
         self.assertIn("promoted this thread into mission draft report-export", text)
+
+    def test_orchestrator_runs_under_the_main_chat_charter(self):
+        text = Team(self.request | {"operation": "instructions", "arguments": {"agent": "orch"}}).execute()["text"]
+        self.assertIn("## Orchestrator charter", text)
+        self.assertIn("Do light work yourself in this session", text)
+        self.assertIn("thread-create(thread,prompt,title,provider,mode,model)", text)
+        self.assertIn("start a thread (`thread.create`)", text)
+        for agent in ("chief", "worker"):
+            other = Team(self.request | {"operation": "instructions", "arguments": {"agent": agent}}).execute()["text"]
+            self.assertNotIn("## Orchestrator charter", other)
+
+    def test_orchestrator_splits_work_into_a_thread_that_reports_back(self):
+        created = self.action("thread-create", {"thread": "fix-flaky-test", "prompt": "Fix the flaky export test", "provider": "codex", "mode": "tui"}, "orch")
+        self.assertEqual((created["creator"], created["status"]), ("orch", "open"))
+        events = [e for e in self.action("export")["events"] if e["kind"] == "thread.created"]
+        self.assertEqual(events[-1]["actor"], "orch")
+        text = Team(self.request | {"operation": "instructions", "arguments": {"agent": "fix-flaky-test"}}).execute()["text"]
+        self.assertIn("The orchestrator, orch, split this work out", text)
+        self.assertIsNone(self.start_thread()["creator"])
+        mine = Team(self.request | {"operation": "instructions", "arguments": {"agent": "explore-export"}}).execute()["text"]
+        self.assertNotIn("split this work out", mine)
+        # Closing and promoting stay with the Principal.
+        with self.assertRaisesRegex(ContractError, "Only the Principal"):
+            self.action("thread-close", {"thread": "fix-flaky-test"}, "orch")
 
 if __name__ == "__main__":
     unittest.main()
