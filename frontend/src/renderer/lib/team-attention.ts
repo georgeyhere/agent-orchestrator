@@ -2,7 +2,7 @@
 // sidebar lists these above a team project's threads; selecting one opens the
 // Project teams page on the tab where the decision is made.
 
-export type TeamAttentionTab = "missions" | "planning" | "agents";
+export type TeamAttentionTab = "threads" | "missions" | "planning" | "agents";
 
 export type TeamAttentionItem = {
 	key: string;

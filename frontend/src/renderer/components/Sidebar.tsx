@@ -550,7 +550,8 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goTeams = useCallback(() => void navigate({ to: "/teams" }), [navigate]);
 	const goTeamItem = useCallback(
-		(projectId: string, tab: TeamAttentionTab) => void navigate({ to: "/teams", search: { project: projectId, tab } }),
+		(projectId: string, tab: TeamAttentionTab, compose?: boolean) =>
+			void navigate({ to: "/teams", search: { project: projectId, tab, ...(compose ? { compose: true } : {}) } }),
 		[navigate],
 	);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
@@ -2272,10 +2273,11 @@ const ProjectItem = memo(function ProjectItem({
 						exit={{ y: -12, opacity: 0 }}
 						transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.14, ease: [0.25, 0.46, 0.45, 0.94] }}
 					>
-											{attention.length > 0 && (
+											{team && (
 												<TeamAttentionList
 													items={attention}
 													onOpen={(tab) => selection.goTeamItem(workspace.id, tab)}
+													onNewThread={() => selection.goTeamItem(workspace.id, "threads", true)}
 												/>
 											)}
 											<SessionReorderList
@@ -2787,16 +2789,36 @@ function TeamGroupLabel({ label }: { label?: string }) {
 	);
 }
 
-// What the team needs from the Principal, above its threads. Each row opens
-// the Project teams page on the tab where the decision is made.
+// A team project's New thread entry, then what the team needs from the
+// Principal, above its threads. Each row opens the Project teams page on the
+// tab where the decision is made.
 function TeamAttentionList({
 	items,
 	onOpen,
+	onNewThread,
 }: {
 	items: ReturnType<typeof teamAttention>;
 	onOpen: (tab: TeamAttentionTab) => void;
+	onNewThread: () => void;
 }) {
 	return (
+		<>
+		<SidebarMenuSub aria-label="Threads" className="mx-0 ml-3.5 translate-x-0 gap-px border-l-0 px-0 pt-1">
+			<SidebarMenuSubItem className="pl-0.5">
+				<Pressable
+					className={cn("group/nav-row relative flex h-7 w-full items-center gap-1.5 rounded-lg pl-1.5 pr-2 text-left text-sm text-muted-foreground", NAV_ROW_HIGHLIGHT_HOST_CLASS)}
+					data-team-new-thread=""
+					onClick={onNewThread}
+				>
+					<NavRowHighlight />
+					<span aria-hidden="true" className="relative z-[1] inline-flex shrink-0 items-center justify-center px-0.5">
+						<Plus className="size-3.5" />
+					</span>
+					<span className="relative z-[1] truncate">New thread</span>
+				</Pressable>
+			</SidebarMenuSubItem>
+		</SidebarMenuSub>
+		{items.length > 0 && (
 		<SidebarMenuSub aria-label="Needs you" className="mx-0 ml-3.5 translate-x-0 gap-px border-l-0 px-0 pt-1">
 			<TeamGroupLabel label="Needs you" />
 			{items.map((item) => (
@@ -2815,6 +2837,8 @@ function TeamAttentionList({
 				</SidebarMenuSubItem>
 			))}
 		</SidebarMenuSub>
+		)}
+		</>
 	);
 }
 

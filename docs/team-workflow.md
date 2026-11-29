@@ -135,6 +135,42 @@ revision numbers. Pause dispatch suspends launches and idle wakeups. Stop agent
 also stops the native agent. Resume retries failed launches or resumes a stopped
 native conversation. Open session uses AO's existing conversation or terminal UI.
 
+## Threads
+
+Threads are the default way to start work. On the **Threads** tab (or **New
+thread** in a team project's sidebar), type what you want to work on and choose
+a provider and interface. The first line becomes the thread's title. On a
+project without a team, starting the first thread enables the team, which
+connects the project to its datashard memory.
+
+A thread is one agent of the `thread` tier: no supervisor, roster, or sign-off.
+At creation, the team layer snapshots the project's datashard context (the
+namespace's `index.md` and llmwiki `memory-context` matches for the ask, about
+12,000 characters at most) and stores it with the thread. The agent receives it
+in its system prompt and at SessionStart, and starts with the ask as its first
+prompt. If memory is unavailable the thread still starts and the snapshot says
+so. **Started with** on each row shows the ask and the snapshot.
+
+Thread agents write and push datashard themselves, with `memory-commit` and
+`push: true` or with git; nothing enforces it and their Stop hook never blocks
+on memory. **Close** stops dispatch for the thread and backfills: it commits
+and pushes any tracked memory edits the thread left behind. **Reopen** resumes
+it. **Promote to mission** creates a mission draft whose plan carries the
+original ask and context. The thread agent becomes the draft's author and can
+revise it with `draft-update`. Optionally it joins the mission as a worker under
+a chosen supervisor, keeping its conversation. Release the draft from Planning
+as usual. In the sidebar, open threads list first under **Threads**, then the
+mission team under **Team**.
+
+| Operation | Arguments |
+| --- | --- |
+| `thread-create` | `thread`, `prompt`, optional `title`, `provider`, `mode` (default `chat`) |
+| `thread-close` | `thread` |
+| `thread-reopen` | `thread` |
+| `thread-promote` | `thread`, `draft`, optional `objective`, `criteria`, `supervisor` |
+
+Only the Principal starts, closes, reopens, or promotes threads.
+
 ## Configure the project organization
 
 The project Board also reflects the saved organization: worker session cards are
@@ -303,7 +339,7 @@ repository identity and initial policy review to its owner.
 | `memory-write` | `record`, optional `memory_id`, `expected_revision` |
 | `memory-capture` | `relative_path`, `origin`, `title` |
 | `memory-lint` | None |
-| `memory-commit` | `message` |
+| `memory-commit` | `message`, optional boolean `push` |
 | `memory-recover` | None |
 
 Worker memory operations create or verify the worktree binding against the

@@ -7,6 +7,7 @@ import { Input } from "./ui/input";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { TeamPlanning } from "./TeamPlanning";
 import { TeamOrgChart } from "./TeamOrgChart";
+import { TeamThreads, type Thread } from "./TeamThreads";
 import { aoBridge } from "../lib/bridge";
 import { MissionStaffingFields } from "./MissionStaffingFields";
 import { MissionSubmitForm, ReviewForm } from "./TeamReview";
@@ -71,6 +72,7 @@ export type TeamState = {
 	missions: Mission[];
 	drafts: MissionDraft[];
 	tasks: Task[];
+	threads?: Thread[];
 	messages: Message[];
 	pending: Record<string, number>;
 	principal?: { id: string; name: string };
@@ -167,7 +169,7 @@ export function TeamView() {
 	const [projectId, setProjectId] = useState("");
 	const [staffingMission, setStaffingMission] = useState<Mission | null>(null);
 	const [taskMission, setTaskMission] = useState("");
-	const [tab, setTab] = useState<"missions" | "planning" | "agents" | "org">("missions");
+	const [tab, setTab] = useState<"threads" | "missions" | "planning" | "agents" | "org">("threads");
 	const [sheet, setSheet] = useState<"roles" | "log" | null>(null);
 	const [title, setTitle] = useState("");
 	const [editor, setEditor] = useState<Editor | null>(null);
@@ -186,7 +188,7 @@ export function TeamView() {
 		},
 	});
 	// The sidebar's Needs you rows open this page on a project and tab.
-	const search = useSearch({ strict: false }) as { project?: string; tab?: typeof tab };
+	const search = useSearch({ strict: false }) as { project?: string; tab?: typeof tab; compose?: boolean };
 	useEffect(() => {
 		if (search.project) setProjectId(search.project);
 		if (search.tab) setTab(search.tab);
@@ -430,7 +432,16 @@ export function TeamView() {
 					</label>
 					{state?.enabled && (
 						<>
-							<Button onClick={() => edit("agent-add")}>Spawn agent</Button>
+							<Button
+								onClick={() => {
+									setTab("threads");
+									// The composer is the new thread: bring it into focus.
+									requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Thread ask"]')?.focus());
+								}}
+							>
+								New thread
+							</Button>
+							<Button variant="secondary" onClick={() => edit("agent-add")}>Spawn agent</Button>
 							<Button
 								variant="secondary"
 								onClick={() => {
@@ -496,14 +507,26 @@ export function TeamView() {
 					{addProjectForm}
 				</TeamDialog>
 				{projectId && state && !state.enabled && !editor && (
-					<section className="max-w-2xl">
-						<h2 className="mb-2 font-medium">Create a project team</h2>
-						<p className="mb-4 text-sm text-muted-foreground">
-							Enabling connects this project to llmwiki memory. You can then add a planner, an orchestrator, chiefs and
-							workers.
-						</p>
-						<Button onClick={() => edit("enable")}>Enable team</Button>
-					</section>
+					<>
+						<TeamThreads
+							key={projectId}
+							projectId={projectId}
+							state={state}
+							busy={busy}
+							error={actionError}
+							enabled={false}
+							onAction={execute}
+							onEnable={() => execute("enable", {})}
+							autoFocus={Boolean(search.compose)}
+						/>
+						<section className="mt-8 max-w-2xl">
+							<h2 className="mb-2 font-medium">Create a project team</h2>
+							<p className="mb-4 text-sm text-muted-foreground">
+								For work you can specify up front, enable the team to add a planner, an orchestrator, chiefs and workers.
+							</p>
+							<Button variant="secondary" onClick={() => edit("enable")}>Enable team</Button>
+						</section>
+					</>
 				)}
 				<TeamDialog open={editor !== null} title={editor ? titles[editor] : ""} error={actionError} onClose={() => setEditor(null)}>
 					{editor && (
@@ -640,7 +663,7 @@ export function TeamView() {
 							</SheetContent>
 						</Sheet>
 						<div className="mb-5 flex flex-wrap gap-1" role="tablist" aria-label="Project team">
-							{(["missions", "planning", "agents", "org"] as const).map((item) => (
+							{(["threads", "missions", "planning", "agents", "org"] as const).map((item) => (
 								<Button
 									key={item}
 									role="tab"
@@ -650,10 +673,23 @@ export function TeamView() {
 									size="sm"
 									onClick={() => setTab(item)}
 								>
-									{{ org: "Org chart", planning: "Planning", agents: "Agents", missions: "Missions" }[item]}
+									{{ threads: "Threads", org: "Org chart", planning: "Planning", agents: "Agents", missions: "Missions" }[item]}
 								</Button>
 							))}
 						</div>
+						{tab === "threads" && (
+							<TeamThreads
+								key={projectId}
+								projectId={projectId}
+								state={state}
+								busy={busy}
+								error={actionError}
+								enabled
+								onAction={execute}
+								onEnable={async () => true}
+								autoFocus={Boolean(search.compose)}
+							/>
+						)}
 						{tab === "org" && (
 							<TeamOrgChart key={projectId} projectId={projectId} state={state} busy={busy} error={actionError} onAction={execute} />
 						)}
