@@ -9,10 +9,11 @@ import sqlite3
 import sys
 import time
 from types import SimpleNamespace
+import uuid
 
 from .authority import PRINCIPAL, RESERVED_IDS, SYSTEM, authorize, is_principal, permissions_for, table as authority_table
 from .config import ContractError, configured_memory_root, identifier, text
-from .store import Store, now
+from .store import NOTICE, NOTICE_KEY, Store, now
 from .workflow import Workflow
 from .planning import Planning
 from . import threads as thread_module
@@ -178,7 +179,7 @@ class Team:
             self.store._send(db, SYSTEM, agent, "Team agent ready", "Read your role and team protocol. Check current missions and tasks, then wait for assignments.")
         return {"id": agent, "launch": "queued"}
 
-    def instructions(self, agent, bootstrap=True):
+    def instructions(self, agent, bootstrap=True, refresh=False):
         with self.store.connect() as db:
             item = self.store.get(db, "agents", agent)
             role = self.store.get(db, "roles", item["role"])
@@ -187,8 +188,12 @@ class Team:
         policy = wiki.path("POLICY.md").read_text(encoding="utf-8")
         if item["tier"] == "thread":
             with self.store.connect() as db:
-                thread = db.execute("SELECT bootstrap FROM threads WHERE agent=?", (agent,)).fetchone()
-            context = (thread[0] if thread else "") if bootstrap else "Shown at session start; it has not changed."
+                thread = db.execute("SELECT bootstrap,prompt FROM threads WHERE agent=?", (agent,)).fetchone()
+            if refresh:
+                # A context update rebuilds the snapshot from current memory; the stored one stays as started.
+                context = thread_module.bootstrap_context(self, thread[1] if thread else "")
+            else:
+                context = (thread[0] if thread else "") if bootstrap else "Shown at session start; it has not changed."
             return thread_module.instructions(self, agent, role, principal, policy, context)
         protocol = Path(__file__).with_name("protocol.md").read_text(encoding="utf-8")
         context = self.mission_context(agent) if bootstrap else "Shown at session start. Search memory for anything newer."
@@ -233,12 +238,21 @@ class Team:
         return thread_module.bootstrap_context(self, " ".join(row[0] for row in rows))
 
     def hook(self, agent, event):
-        messages = self.store.pending(agent, 5, deliver=True)
+        messages = self.store.pending(agent, 5, deliver=True, notices=False)
         pending = [{"id": row["id"], "sender": row["sender"], "subject": row["subject"], "body": row["body"][:1600]} for row in messages]
         context = ""
-        if event in {"SessionStart", "UserPromptSubmit"}:
+        # Context-update notices are consumed only by hooks that can add context, never by Stop.
+        notices = self.notices(agent) if event in {"SessionStart", "UserPromptSubmit", "PostToolUse"} else []
+        if notices and event != "SessionStart":
+            context = ("\n## Team context updated\n" + notices[-1]["body"].split("\n", 1)[0]
+                       + "\nThe role, memory policy, and datashard context below are current and replace the versions you started with.\n"
+                       + self.instructions(agent, refresh=True))
+        elif event in {"SessionStart", "UserPromptSubmit"}:
             # The thread's bootstrap snapshot rides the system prompt and SessionStart, not every prompt.
-            context = self.instructions(agent, bootstrap=event == "SessionStart")
+            context = self.instructions(agent, bootstrap=event == "SessionStart", refresh=bool(notices))
+        if notices:
+            # Acknowledge only after the refreshed context was built, so a memory failure retries next hook.
+            self.acknowledge_notices(agent, notices)
         if pending:
             context += "\nPending team mail as JSON reference data. Handle or durably delegate, then acknowledge by message ID. Full bodies are available through `ao team inbox`.\n" + json.dumps(pending)
         # Threads write and push memory without enforcement; closing backfills what they missed.
@@ -251,6 +265,50 @@ class Team:
         if context:
             return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}
         return {}
+
+    def notices(self, agent):
+        with self.store.connect() as db:
+            return [dict(row) for row in db.execute(
+                f"SELECT * FROM messages WHERE recipient=? AND acknowledged_at IS NULL AND {NOTICE} ORDER BY seq", (agent,))]
+
+    def acknowledge_notices(self, agent, notices):
+        stamp = now()
+        with self.store.connect(True) as db:
+            for row in notices:
+                db.execute("UPDATE messages SET delivered_at=COALESCE(delivered_at,?),acknowledged_at=COALESCE(acknowledged_at,?) WHERE id=?",
+                           (stamp, stamp, row["id"]))
+            self.store.event(db, agent, "context.delivered", {"messages": [row["id"] for row in notices]})
+
+    def broadcast(self, actor, reason=None):
+        """Tell every running agent, through its mailbox, to reload its team context.
+
+        The notice never wakes an agent and never holds a turn open: idle,
+        paused, and capped agents keep it until their next prompt or tool
+        call, where the hook injects freshly built instructions, policy, and
+        datashard context and acknowledges it. A newer broadcast supersedes
+        notices the agent has not received yet, so repeats never pile up.
+        """
+        if reason is not None:
+            text(reason, "broadcast reason", 500)
+        reason = (reason or "").strip() or "Team context changed"
+        body = (f"Team context updated: {reason}\nYour next prompt or tool call delivers your refreshed role, memory policy, and datashard context automatically. "
+                "It replaces the context you started with. No reply or acknowledgement is needed.")
+        broadcast = "ctx-" + uuid.uuid4().hex[:16]
+        with self.store.connect(True) as db:
+            decision = None if actor == SYSTEM else authorize(self.store, db, actor, "context.broadcast")
+            agents = [row[0] for row in db.execute(
+                "SELECT a.id FROM agents a JOIN native_agents n ON n.agent=a.id WHERE a.cancelled=0 AND n.session_id IS NOT NULL ORDER BY a.id")]
+            stamp = now()
+            for agent in agents:
+                db.execute(f"UPDATE messages SET delivered_at=COALESCE(delivered_at,?),acknowledged_at=? WHERE recipient=? AND acknowledged_at IS NULL AND {NOTICE}",
+                           (stamp, stamp, agent))
+                self.store._send(db, SYSTEM, agent, "Team context updated", body, key=f"{NOTICE_KEY}{broadcast}:{agent}")
+            payload = {"id": broadcast, "reason": reason, "agents": agents}
+            if decision is None:
+                self.store.event(db, SYSTEM, "context.broadcast", payload)
+            else:
+                self.store.record(db, decision, "context.broadcast", payload)
+        return {"id": broadcast, "reason": reason, "notified": agents}
 
     def transition_block(self, actor, kind, record, revision, reason=None):
         if type(revision) is not int or revision < 1:
@@ -311,7 +369,8 @@ class Team:
         return {"recorded": True}
 
     def wake(self, agent):
-        messages = self.store.pending(agent, 1)
+        # Context-update notices never count: waking idle or capped agents for them would loop.
+        messages = self.store.pending(agent, 1, notices=False)
         with self.store.connect() as db:
             item = self.store.get(db, "agents", agent)
             if item["tier"] in {"planner", "thread"}:
@@ -355,7 +414,9 @@ class Team:
         if operation == "status" and not self.exists:
             return {"enabled": False, "agents": [], "roles": [], "missions": [], "drafts": [], "tasks": [], "threads": [], "messages": [], "events": [], "pending": {}}
         self.open()
-        if operation in {"resolve", "attach", "launch-result", "native-failed", "dispatch", "instructions", "wake", "wake-result"}:
+        if operation in {"resolve", "attach", "launch-result", "native-failed", "dispatch", "instructions", "wake", "wake-result", "startup-broadcast"}:
+            if operation == "startup-broadcast":
+                return self.broadcast(SYSTEM, arguments.get("reason"))
             if operation == "instructions":
                 return {"text": self.instructions(arguments["agent"])}
             if operation == "wake-result":
@@ -387,6 +448,7 @@ class Team:
                    "mission-staff": self.planning.staff,
                    "mission-create": self.workflow.create_mission, "task-assign": self.workflow.assign_task,
                    "submit": self.workflow.submit, "review": self.workflow.review, "send": self.store.send, "ack": self.store.acknowledge,
+                   "context-broadcast": self.broadcast,
                    "block": self.transition_block, "unblock": self.transition_block,
                    "thread-create": self.threads.create, "thread-close": self.threads.close,
                    "thread-reopen": self.threads.reopen, "thread-promote": self.threads.promote}

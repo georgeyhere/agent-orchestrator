@@ -47,6 +47,20 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 	act.Flags().StringVar(&file, "file", "", "JSON argument file, or - for stdin")
 	act.MarkFlagsMutuallyExclusive("json", "file")
 	root.AddCommand(act)
+	var reason string
+	broadcast := &cobra.Command{Use: "broadcast", Short: "Tell running team agents to reload their instructions, memory policy, and datashard context", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		arguments := map[string]string{}
+		if strings.TrimSpace(reason) != "" {
+			arguments["reason"] = reason
+		}
+		encoded, err := json.Marshal(arguments)
+		if err != nil {
+			return err
+		}
+		return c.teamAction(cmd, projectID, "context-broadcast", encoded)
+	}}
+	broadcast.Flags().StringVar(&reason, "reason", "", "What changed, shown to each agent")
+	root.AddCommand(broadcast)
 	root.AddCommand(newTeamSpecCommand(c, &projectID))
 	root.AddCommand(&cobra.Command{Use: "hook EVENT", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		session := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))

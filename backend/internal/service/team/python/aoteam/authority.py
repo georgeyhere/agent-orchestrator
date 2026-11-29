@@ -81,6 +81,7 @@ RULES = {
     "thread.create": rule("start a thread", PRINCIPAL),
     "thread.close": rule("close or reopen a thread", PRINCIPAL),
     "thread.promote": rule("promote a thread into a mission draft", PRINCIPAL),
+    "context.broadcast": rule("tell running agents to reload their team context", PRINCIPAL, "orchestrator"),
     "mail.send": rule("send team mail", PRINCIPAL, *TIERS),
     "mail.read": rule("read an inbox", PRINCIPAL, "inbox.owner"),
     "mail.ack": rule("acknowledge mail you received", "message.recipient"),

@@ -812,5 +812,74 @@ class TeamTests(unittest.TestCase):
         self.assertIn("Export filters (", start)
         self.assertNotIn("Export filters (", prompt)
 
+    def remember(self, title, summary):
+        self.action("memory-write", {"record": {"title": title, "summary": summary, "body": "Verified", "kind": "finding", "scope": "project/team", "status": "active", "sources": ["user:2026-11-29:George confirmed it"]}}, "worker")
+        self.action("memory-commit", {"message": "Record " + title}, "worker")
+
+    def wake(self, agent):
+        return Team(self.request | {"operation": "wake", "arguments": {"agent": agent}}).execute()
+
+    def test_context_broadcast_reaches_running_agents_without_waking_them(self):
+        self.action("mission-create", {"mission": "csv-export", "chief": "chief", "objective": "Keep export filters", "criteria": "Tests pass", "workers": ["worker"]}, "orch")
+        for agent in ("orch", "chief", "worker"):
+            self.clear_mail(agent)
+        self.action("task-assign", {"task": "filters", "mission": "csv-export", "worker": "worker", "objective": "Keep filters"}, "chief")
+        self.clear_mail("worker")
+        self.remember("Export filters", "Filters survive CSV export")
+        result = self.action("context-broadcast", {"reason": "Datashard policy revised"})
+        self.assertEqual(result["notified"], ["chief", "orch", "worker"])
+        # The notice never wakes an agent or holds its turn open, so capped and idle agents cannot loop on it.
+        self.assertFalse(self.wake("orch")["needed"])
+        self.assertEqual(self.action("hook", {"event": "Stop"}, "orch"), {})
+        self.assertEqual(self.action("hook", {"event": "Stop"}, "worker").get("decision"), None)
+        inbox = self.action("inbox", actor="chief")
+        self.assertEqual([m["subject"] for m in inbox], ["Team context updated"])
+        # The next tool call injects freshly built context, then the notice is acknowledged.
+        output = self.action("hook", {"event": "PostToolUse"}, "worker")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Team context updated: Datashard policy revised", output)
+        self.assertIn("Export filters (", output)
+        self.assertIn("## Project memory policy", output)
+        self.assertEqual(self.action("hook", {"event": "PostToolUse"}, "worker"), {})
+        prompt = self.action("hook", {"event": "UserPromptSubmit"}, "worker")["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("Export filters (", prompt)
+        self.assertEqual(self.action("inbox", actor="worker"), [])
+        kinds = [event["kind"] for event in self.action("export")["events"]]
+        self.assertIn("context.broadcast", kinds)
+        self.assertIn("context.delivered", kinds)
+
+    def test_context_broadcasts_coalesce_and_skip_agents_not_running(self):
+        self.action("agent-add", {"agent": "queued", "role": "worker", "parent": "chief"})
+        self.action("agent-control", {"agent": "worker", "action": "pause"}, "chief")
+        self.action("agent-control", {"agent": "chief", "action": "cancel"})
+        self.action("context-broadcast", {})
+        second = self.action("context-broadcast", {"reason": "Deployed new build"})
+        # Paused agents keep the notice for when they resume; cancelled and never-launched agents get none.
+        self.assertEqual(second["notified"], ["orch", "worker"])
+        notices = [m for m in self.action("inbox", actor="worker") if m["subject"] == "Team context updated"]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("Deployed new build", notices[0]["body"])
+        self.assertEqual([m["subject"] for m in self.action("inbox", {"agent": "queued"})], ["Team agent ready"])
+        self.assertFalse(self.wake("worker")["needed"])
+
+    def test_context_broadcast_follows_the_authority_table(self):
+        with self.assertRaisesRegex(ContractError, "reload their team context"):
+            self.action("context-broadcast", {}, "worker")
+        self.assertEqual(self.action("context-broadcast", {}, "orch")["reason"], "Team context changed")
+        system = Team(self.request | {"operation": "startup-broadcast", "arguments": {"reason": "AO daemon started"}}).execute()
+        self.assertEqual(system["notified"], ["chief", "orch", "worker"])
+        events = [e for e in self.action("export")["events"] if e["kind"] == "context.broadcast"]
+        self.assertEqual([e["actor"] for e in events], ["orch", "system"])
+
+    def test_context_update_rebuilds_a_threads_snapshot_from_current_memory(self):
+        self.start_thread(prompt="Export filters follow-up\nRevisit the export filters.")
+        stored = self.action("status")["threads"][0]["bootstrap"]
+        self.assertNotIn("Export filters (", stored)
+        self.remember("Export filters", "Filters survive CSV export")
+        self.action("context-broadcast", {})
+        start = self.action("hook", {"event": "SessionStart"}, "explore-export")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Export filters (", start)
+        self.assertEqual(self.action("status")["threads"][0]["bootstrap"], stored)
+        self.assertEqual(self.action("inbox", actor="explore-export"), [])
+
 if __name__ == "__main__":
     unittest.main()

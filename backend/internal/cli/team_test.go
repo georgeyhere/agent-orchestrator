@@ -176,6 +176,42 @@ func TestTeamStatusPostsEmptyAction(t *testing.T) {
 	}
 }
 
+func TestTeamBroadcastPostsContextBroadcast(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"with reason", []string{"--reason", "Policy revised"}, `{"reason":"Policy revised"}`},
+		{"without reason", nil, `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			srv, capture := teamServer(t, `{"notified":["orch"]}`)
+			writeRunFileFor(t, cfg, srv)
+			out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				append([]string{"team", "--project", "p", "broadcast"}, tc.args...)...)
+			if err != nil {
+				t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+			}
+			var got struct {
+				Operation string          `json:"operation"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			if err := json.Unmarshal([]byte(capture.body), &got); err != nil {
+				t.Fatalf("decode posted body: %v", err)
+			}
+			if got.Operation != "context-broadcast" || string(got.Arguments) != tc.want {
+				t.Fatalf("body=%s", capture.body)
+			}
+			if !strings.Contains(out, `"orch"`) {
+				t.Fatalf("stdout missing daemon result: %q", out)
+			}
+		})
+	}
+}
+
 func TestTeamActValidation(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	cfg := setConfigEnv(t)

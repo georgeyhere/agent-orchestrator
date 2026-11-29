@@ -204,8 +204,9 @@ var publicOperations = map[string]bool{
 	"memory-recover": true,
 	"draft-create":   true, "draft-update": true, "draft-release": true,
 	"agent-reparent": true, "mission-reassign": true,
-	"mission-staff": true,
-	"principal-set": true,
+	"mission-staff":     true,
+	"principal-set":     true,
+	"context-broadcast": true,
 }
 
 func (s *Service) Execute(ctx context.Context, project domain.ProjectID, request Request) (json.RawMessage, error) {
@@ -476,6 +477,27 @@ func (s *Service) dispatchProject(ctx context.Context, project domain.ProjectID)
 	return nil
 }
 
+// startupBroadcastReason is the context-update notice posted to every running
+// agent the first time this daemon process sees each team project, so agents
+// that survived a deploy or restart reload their instructions and datashard.
+const startupBroadcastReason = "AO daemon started; team code, instructions, or memory policy may have changed"
+
+// broadcastStartup posts the startup context-update notice once per project
+// per daemon run. The notice never wakes an agent, so a restart cannot reawaken
+// idle or capped agents; each picks it up on its next prompt or tool call.
+func (s *Service) broadcastStartup(ctx context.Context, project domain.ProjectID, done map[domain.ProjectID]bool) {
+	if done[project] {
+		return
+	}
+	if _, err := s.call(ctx, project, "", "startup-broadcast", map[string]any{"reason": startupBroadcastReason}); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("team context broadcast deferred", "project", project, "error", err)
+		}
+		return
+	}
+	done[project] = true
+}
+
 // Start supervises queued launches and durable mailbox wakeups. AO owns the
 // native controllers, process recovery, and conversation persistence throughout.
 func (s *Service) Start(ctx context.Context) <-chan struct{} {
@@ -484,6 +506,7 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 		defer close(done)
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
+		broadcast := map[domain.ProjectID]bool{}
 		for {
 			select {
 			case <-ctx.Done():
@@ -498,6 +521,7 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 					if !s.enabled(project.ID) {
 						continue
 					}
+					s.broadcastStartup(ctx, project.ID, broadcast)
 					if err := s.dispatchProject(ctx, project.ID); err != nil && ctx.Err() == nil {
 						s.log.Warn("team dispatch deferred", "project", project.ID, "error", err)
 					}
