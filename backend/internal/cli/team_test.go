@@ -256,3 +256,50 @@ func TestTeamActSurfacesDaemonErrors(t *testing.T) {
 		t.Fatalf("exit=%d want 1", ExitCode(err))
 	}
 }
+
+// Gemini's hooks carry its own event names. The CLI posts the team boundary
+// the daemon accepts and answers under the native event name.
+func TestTeamHookMapsGeminiEvents(t *testing.T) {
+	tests := []struct {
+		native, event, result, want string
+	}{
+		{"BeforeAgent", "UserPromptSubmit",
+			`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"role"}}`,
+			`{"hookSpecificOutput":{"additionalContext":"role","hookEventName":"BeforeAgent"}}`},
+		{"AfterTool", "PostToolUse",
+			`{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"mail"}}`,
+			`{"hookSpecificOutput":{"additionalContext":"mail","hookEventName":"AfterTool"}}`},
+		{"AfterAgent", "Stop", `{"decision":"block","reason":"mail"}`, `{"decision":"block","reason":"mail"}`},
+		{"SessionStart", "SessionStart",
+			`{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"role"}}`,
+			`{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"role"}}`},
+		{"AfterAgent", "Stop", `{}`, `{}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.native, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			t.Setenv("AO_SESSION_ID", "worker-1")
+			t.Setenv("AO_RUNTIME_LAUNCH_ID", "")
+			var body string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				raw, _ := io.ReadAll(r.Body)
+				body = string(raw)
+				_, _ = io.WriteString(w, `{"result":`+tt.result+`}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			out, _, err := executeCLI(t, Deps{In: strings.NewReader(`{"hook_event_name":"x"}`)}, "team", "hook", tt.native)
+			if err != nil {
+				t.Fatalf("hook: %v", err)
+			}
+			var sent map[string]string
+			if err := json.Unmarshal([]byte(body), &sent); err != nil || sent["event"] != tt.event {
+				t.Fatalf("posted %q, want event %q", body, tt.event)
+			}
+			if got := strings.TrimSpace(out); got != tt.want {
+				t.Fatalf("output = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}

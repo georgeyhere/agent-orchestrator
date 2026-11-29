@@ -110,10 +110,12 @@ type Field = {
 const optionValue = (option: Option) => (typeof option === "string" ? option : option.value);
 const optionLabel = (option: Option) => (typeof option === "string" ? option : option.label);
 
-/** The harnesses the Principal can choose for a team agent or thread. Muse is terminal only. */
-export const HARNESSES = ["claude-code", "codex", "muse"] as const;
-export const providerLabel = (provider: string) =>
-	provider === "muse" ? "Muse" : provider === "claude-code" ? "Claude Code" : "Codex";
+/** The harnesses the Principal can choose for a team agent or thread. Muse and Gemini are terminal only. */
+export const HARNESSES = ["claude-code", "codex", "gemini", "muse"] as const;
+/** Harnesses with no Chat interface for team agents. */
+export const terminalOnly = (provider: string) => provider === "muse" || provider === "gemini";
+const PROVIDER_LABELS: Record<string, string> = { muse: "Muse", "claude-code": "Claude Code", gemini: "Gemini CLI", codex: "Codex" };
+export const providerLabel = (provider: string) => PROVIDER_LABELS[provider] ?? "Codex";
 /** "Claude Code" or "Claude Code · claude-opus-5-5" when a model was chosen. */
 export const harnessLabel = (agent: { provider: string; model?: string | null }) =>
 	agent.model ? `${providerLabel(agent.provider)} · ${agent.model}` : providerLabel(agent.provider);
@@ -293,7 +295,7 @@ export function TeamView() {
 			{
 				name: "mode",
 				label: "Interface",
-				options: (provider === "muse" ? ["tui"] : roleTier === "planner" ? ["chat", "tui"] : ["tui", "chat"]).map(modeOption),
+				options: (terminalOnly(provider) ? ["tui"] : roleTier === "planner" ? ["chat", "tui"] : ["tui", "chat"]).map(modeOption),
 			},
 		],
 		"role-add": [

@@ -569,6 +569,10 @@ func TestTeamSpawnConfigCarriesThePrincipalsModelChoice(t *testing.T) {
 	if chosen.AgentConfigResolved {
 		t.Fatal("a model choice must merge with project defaults, not replace them")
 	}
+	gemini := "gemini-3-pro"
+	if launch := spawnConfig("project", nativeAgent{ID: "g", Tier: "worker", Provider: "gemini", RequestID: "team-g", Mode: "tui", Model: &gemini}); launch.Harness != domain.HarnessGemini || launch.RequestedMode != "tui" || launch.AgentConfig.Model != "gemini-3-pro" {
+		t.Fatalf("gemini launch = %+v", launch)
+	}
 	empty := ""
 	for _, agent := range []nativeAgent{{ID: "a", Tier: "worker", Provider: "codex"}, {ID: "b", Tier: "worker", Provider: "codex", Model: &empty}} {
 		if got := spawnConfig("project", agent).AgentConfig.Model; got != "" {
