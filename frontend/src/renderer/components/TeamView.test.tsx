@@ -254,6 +254,20 @@ describe("project teams", () => {
 			}),
 		);
 	});
+
+	it("spawns an agent on a chosen model, and leaves the model out when blank", async () => {
+		mount();
+		fireEvent.click(await screen.findByRole("button", { name: "Spawn agent" }));
+		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "strong-worker" } });
+		fireEvent.change(screen.getByLabelText(/^Model/), { target: { value: "gpt-5.5" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() =>
+			expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{projectId}/team", {
+				params: { path: { projectId: "project" } },
+				body: { operation: "agent-add", arguments: expect.objectContaining({ agent: "strong-worker", provider: "codex", model: "gpt-5.5" }) },
+			}),
+		);
+	});
 	it("registers a project from a typed folder and opens team setup", async () => {
 		mocks.get.mockImplementation(async (path: string) =>
 			path === "/api/v1/projects"
@@ -973,6 +987,25 @@ describe("threads", () => {
 		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "project", sessionId: "project-9" },
 		}), { timeout: 5000 });
+	});
+
+	it("starts a thread on the chosen model and labels it with the harness and model", async () => {
+		serve(structuredClone(initial));
+		mount();
+		fireEvent.change(await screen.findByLabelText("Thread ask"), { target: { value: "Explore export" } });
+		fireEvent.change(screen.getByLabelText("Thread model"), { target: { value: " claude-opus-5-5 " } });
+		fireEvent.click(screen.getByRole("button", { name: "Start thread" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-create", {
+			thread: "explore-export", prompt: "Explore export", title: "Explore export", provider: "claude-code", mode: "chat", model: "claude-opus-5-5",
+		})));
+	});
+
+	it("labels a thread with its harness and chosen model", async () => {
+		const state = threadState();
+		state.agents[state.agents.length - 1].model = "claude-opus-5-5";
+		serve(state);
+		mount();
+		expect(await screen.findByText(/Claude Code · claude-opus-5-5/)).toBeInTheDocument();
 	});
 
 	it("enables the team before the first thread of an unconfigured project", async () => {

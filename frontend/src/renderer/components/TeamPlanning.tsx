@@ -126,7 +126,7 @@ export function TeamPlanning({
 						<span className="text-sm">{draft.status}</span>
 					</div>
 					<p className="mt-1 text-xs text-muted-foreground">
-						Planner {draft.planner} / proposed supervisor {draft.supervisor ?? "unassigned"}
+						{draft.thread ? `Promoted from thread ${draft.thread}` : `Planner ${draft.planner}`} / proposed supervisor {draft.supervisor ?? "unassigned"}
 					</p>
 					<p className="mt-1 text-sm">Assigned workers: {draft.workers?.join(", ") || "Unassigned"}</p>
 					<p className="mt-3 whitespace-pre-wrap text-sm">{draft.objective}</p>

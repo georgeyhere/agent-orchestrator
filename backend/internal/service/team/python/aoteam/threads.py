@@ -12,13 +12,12 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .authority import SYSTEM, authorize
-from .config import ContractError, identifier, text
+from .authority import authorize
+from .config import ContractError, agent_choice, identifier, text
 from .store import now
 
 BOOTSTRAP_LIMIT = 12000
 INDEX_LIMIT = 4000
-PROVIDERS = {"codex", "muse", "claude-code"}
 
 
 def bootstrap_context(team, prompt):
@@ -63,17 +62,12 @@ class Threads:
         self.team = team
         self.store = team.store
 
-    def create(self, actor, thread, prompt, title=None, provider="codex", mode="chat"):
+    def create(self, actor, thread, prompt, title=None, provider="codex", mode="chat", model=None):
         identifier(thread)
         text(prompt, "thread ask", 20000)
         title = title.strip() if isinstance(title, str) and title.strip() else title_from(prompt)
         text(title, "thread title", 200)
-        if provider not in PROVIDERS:
-            raise ContractError("Agent provider must be codex, muse or claude-code")
-        if mode not in {"tui", "chat"}:
-            raise ContractError("Agent interface must be tui or chat")
-        if provider == "muse" and mode != "tui":
-            raise ContractError("Muse team agents use the terminal interface (tui)")
+        model = agent_choice(provider, mode, model)
         with self.store.connect() as db:
             authorize(self.store, db, actor, "thread.create")
             if db.execute("SELECT 1 FROM agents WHERE id=?", (thread,)).fetchone():
@@ -82,13 +76,13 @@ class Threads:
         bootstrap = bootstrap_context(self.team, prompt)
         with self.store.connect(True) as db:
             decision = authorize(self.store, db, actor, "thread.create")
-            self.store.register_agent(db, actor, thread, "thread", None, provider, thread=True)
+            self.store.register_agent(db, actor, thread, "thread", None, provider, thread=True, model=model)
             request_id = "team-" + hashlib.sha256((self.team.request["project_id"] + "/" + thread).encode()).hexdigest()
             db.execute("INSERT INTO native_agents(agent,request_id,mode) VALUES (?,?,?)", (thread, request_id, mode))
             stamp = now()
             db.execute("INSERT INTO threads(id,agent,title,prompt,bootstrap,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
                        (thread, thread, title, prompt, bootstrap, stamp, stamp))
-            self.store.record(db, decision, "thread.created", {"id": thread, "title": title, "provider": provider, "mode": mode})
+            self.store.record(db, decision, "thread.created", {"id": thread, "title": title, "provider": provider, "mode": mode, "model": model})
             return self.store.get(db, "threads", thread)
 
     def close(self, actor, thread):
@@ -118,25 +112,8 @@ class Threads:
             return self.store.get(db, "threads", thread)
 
     def backfill(self, item):
-        """Commit and push datashard edits the thread left uncommitted.
-
-        Agents commit and push their own memory; nothing enforces it. This only
-        catches what a thread missed, and a failure never blocks closing.
-        """
-        try:
-            if not self.team.memory_pending(item["agent"]):
-                return {}
-            from .memory import commit_edits
-            wiki = self.team.wiki()
-            root = wiki.memory_root or wiki.project
-            result = commit_edits(self.team, wiki, root, item["agent"], f"Backfill memory from thread {item['id']}", push=True)
-            with self.store.connect(True) as db:
-                self.store.event(db, SYSTEM, "thread.backfilled", {"id": item["id"], **result})
-            return {"backfill": result}
-        except (ContractError, ImportError, OSError) as error:
-            with self.store.connect(True) as db:
-                self.store.event(db, SYSTEM, "thread.backfill-failed", {"id": item["id"], "error": str(error)})
-            return {"backfill_error": str(error)}
+        """Closing a thread backfills datashard edits it left uncommitted."""
+        return self.team.backfill(item["agent"], f"Backfill memory from thread {item['id']}", "thread", item["id"])
 
     def promote(self, actor, thread, draft, objective=None, criteria="", supervisor=None):
         identifier(draft)
@@ -159,11 +136,14 @@ class Threads:
                 # The thread's own agent joins the mission as a worker and keeps its conversation.
                 db.execute("UPDATE agents SET tier='worker',role='worker',parent=?,revision=revision+1 WHERE id=?", (supervisor, agent))
                 workers = s.validate_workers(db, [agent], supervisor)
-            db.execute("INSERT INTO drafts(id,planner,chief,supervisor,objective,criteria,plan) VALUES (?,?,?,?,?,?,?)",
-                       (draft, agent, supervisor, supervisor, objective, criteria, plan))
+            # The draft names the thread it came from, so the GUI and later readers can follow the bridge back.
+            db.execute("INSERT INTO drafts(id,planner,chief,supervisor,objective,criteria,plan,thread) VALUES (?,?,?,?,?,?,?,?)",
+                       (draft, agent, supervisor, supervisor, objective, criteria, plan, thread))
             s.set_workers(db, "draft", draft, workers)
             db.execute("UPDATE threads SET status='promoted',draft=?,updated_at=? WHERE id=?", (draft, now(), thread))
-            s.record(db, decision, "thread.promoted", {"id": thread, "draft": draft, "supervisor": supervisor})
+            harness = s.get(db, "agents", agent)
+            s.record(db, decision, "thread.promoted", {"id": thread, "draft": draft, "supervisor": supervisor,
+                                                       "provider": harness["provider"], "model": harness["model"]})
             staffing = f" You now report to {supervisor} as a worker and are staffed on the draft." if supervisor else ""
             s._send(db, actor, agent, f"Thread promoted to mission draft {draft}",
                     f"The Principal promoted this thread into mission draft {draft}.{staffing} "
@@ -173,12 +153,15 @@ class Threads:
             return s.get(db, "drafts", draft)
 
 
-def instructions(team, agent, item, principal, policy, bootstrap):
-    # item is the agent's role definition; bootstrap is the stored context snapshot.
+def instructions(team, agent, item, principal, policy, bootstrap, draft=None):
+    # item is the agent's role definition; bootstrap is the stored context snapshot;
+    # draft names the mission draft this thread was promoted into, if any.
     """The standing instructions for a thread agent: flat, with the project context it started with."""
     from .authority import permissions_for
+    promoted = (f"The Principal promoted this thread into mission draft {draft}. You are the draft's author: keep refining it "
+                "with the Principal through draft-update. Execution starts only when the Principal releases it.\n") if draft else ""
     return (f"\n## Project thread\nYour team identity is {agent}, a thread working directly with the Principal, {principal['name']}. "
-            "There is no supervisor, roster, or sign-off for this work.\n" + item["instructions"] + "\n"
+            "There is no supervisor, roster, or sign-off for this work.\n" + promoted + item["instructions"] + "\n"
             + permissions_for("thread")
             + "\n## Project memory\nThis project's knowledge lives in its datashard. Search it before substantial work with "
             "memory-search or memory-context, and record durable decisions, findings, and their evidence with memory-write. "
