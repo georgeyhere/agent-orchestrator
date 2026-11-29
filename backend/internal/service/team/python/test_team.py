@@ -665,6 +665,22 @@ class TeamTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             self.action("memory-policy", actor="worker", workspace=worktree)
 
+    def test_managed_launch_provisions_worktree_binding_before_memory_calls(self):
+        worktree = self.root / "new-worker-worktree"
+        worktree.mkdir()
+        request = self.request | {
+            "operation": "instructions",
+            "arguments": {"agent": "worker"},
+            "workspace_path": str(worktree),
+        }
+        result = Team(request).execute()
+        self.assertTrue(result["text"])
+        copied = json.loads((worktree / ".datashard.json").read_text())
+        self.assertEqual(copied, json.loads((self.project / ".datashard.json").read_text()))
+        (worktree / ".llmwiki.json").write_text(json.dumps({"schema": 2, "project_id": "wrong"}))
+        with self.assertRaises(ContractError):
+            Team(request).execute()
+
     def write_memory(self):
         return self.action("memory-write", {"record": {"title": "Useful finding", "summary": "A durable observation", "body": "Verified local behavior", "kind": "finding", "scope": "project/team", "status": "draft"}}, "worker")
 

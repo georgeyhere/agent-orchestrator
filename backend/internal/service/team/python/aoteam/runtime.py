@@ -431,6 +431,9 @@ class Team:
             if operation == "startup-broadcast":
                 return self.broadcast(SYSTEM, arguments.get("reason"))
             if operation == "instructions":
+                if workspace := self.request.get("workspace_path"):
+                    from .memory import bind_workspace
+                    bind_workspace(self.project, workspace)
                 return {"text": self.instructions(arguments["agent"])}
             if operation == "wake-result":
                 with self.store.connect(True) as db:

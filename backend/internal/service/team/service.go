@@ -292,7 +292,7 @@ func (s *Service) Instructions(ctx context.Context, project domain.ProjectID, se
 	if err != nil || agent == "" {
 		return "", err
 	}
-	result, err := s.call(ctx, project, "", "instructions", map[string]any{"agent": agent})
+	result, err := s.call(ctx, project, string(session), "instructions", map[string]any{"agent": agent})
 	if err != nil {
 		return "", err
 	}
