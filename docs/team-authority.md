@@ -64,6 +64,7 @@ for example revision checks or "a chief may only create workers under itself".
 | `thread.create` | Start a thread | the Principal |
 | `thread.close` | Close or reopen a thread | the Principal |
 | `thread.promote` | Promote a thread into a mission draft | the Principal |
+| `context.broadcast` | Tell running agents to reload their team context | the Principal, any orchestrator |
 | `mail.send` | Send team mail | the Principal, any planner, any orchestrator, any chief, any worker, any thread |
 | `mail.read` | Read an inbox | the Principal, the inbox owner |
 | `mail.ack` | Acknowledge mail you received | the message's recipient |

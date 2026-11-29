@@ -15,6 +15,14 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+# Context-update notices are system mail whose deduplication key starts with
+# this prefix. They never wake an agent or hold its turn open: the next hook
+# delivers refreshed context and acknowledges them.
+NOTICE_KEY = "context-update:"
+NOTICE = f"(sender='system' AND COALESCE(dedupe_key,'') LIKE '{NOTICE_KEY}%')"
+NOT_NOTICE = "NOT " + NOTICE
+
+
 DEFAULT_ROLES = {
     "planner": ("planner", "Work with the user to clarify mission objectives, scope, constraints, acceptance criteria, and an execution plan. Maintain revisioned mission drafts through draft-create and draft-update. Ask focused questions in your conversation. Only the Principal releases a draft for execution. Do not assign execution tasks or approve missions."),
     "orchestrator": ("orchestrator", "Coordinate project chiefs. Define missions and acceptance criteria. Review evidence and give final mission signoff or request changes. You may also supervise workers directly: assign tasks only to staffed direct reports, review each submission, then record mission results and explicit final signoff."),
@@ -291,11 +299,12 @@ class Store:
             authorize(self, db, actor, "mail.send")
             return self._send(db, actor, recipient, subject, body, key)
 
-    def pending(self, agent, limit=20, deliver=False):
+    def pending(self, agent, limit=20, deliver=False, notices=True):
         with self.connect(deliver) as db:
             self.get(db, "agents", agent)
             rows = [dict(row) for row in db.execute(
-                "SELECT * FROM messages WHERE recipient=? AND acknowledged_at IS NULL ORDER BY seq LIMIT ?", (agent, limit))]
+                "SELECT * FROM messages WHERE recipient=? AND acknowledged_at IS NULL"
+                + ("" if notices else " AND " + NOT_NOTICE) + " ORDER BY seq LIMIT ?", (agent, limit))]
             if deliver:
                 for row in rows:
                     db.execute("UPDATE messages SET delivered_at=COALESCE(delivered_at,?) WHERE id=?", (now(), row["id"]))

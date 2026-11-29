@@ -473,6 +473,91 @@ func TestTeamSpawnConfigStartsThreadsWithTheirAsk(t *testing.T) {
 	}
 }
 
+// TestTeamStartupBroadcastNoticesRunningAgentsWithoutWaking proves the daemon's
+// startup context broadcast reaches each running agent's mailbox once per
+// daemon run and never triggers a wake send, so restarts cannot reawaken idle
+// or capped agents in a loop.
+func TestTeamStartupBroadcastNoticesRunningAgentsWithoutWaking(t *testing.T) {
+	python, err := pythonCommand()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, probe := range []string{
+		"import sys; assert sys.version_info >= (3,11)",
+		"import os, sys; sys.path.insert(0, os.environ['AO_LLMWIKI_SOURCE']); import llmwiki",
+	} {
+		if err := exec.Command(python, "-c", probe).Run(); err != nil {
+			t.Skip("Python 3.11+ with llmwiki is required for team integration")
+		}
+	}
+	root := t.TempDir()
+	project := domain.ProjectID("project")
+	fixture := projectFixture{filepath.Join(root, "proj")}
+	if err := os.MkdirAll(fixture.path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	native := &dispatchNativeFixture{sessionFixture: sessionFixture{project: project}, sessions: map[domain.SessionID]domain.Session{}}
+	service := New(filepath.Join(root, "data"), fixture, native, slog.Default())
+	ctx := context.Background()
+	act := func(session, operation string, arguments map[string]any) json.RawMessage {
+		t.Helper()
+		encoded, err := json.Marshal(arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := service.Execute(ctx, project, Request{Operation: operation, SessionID: session, Arguments: encoded})
+		if err != nil {
+			t.Fatalf("%s %s: %v", operation, session, err)
+		}
+		return result
+	}
+	act("", "enable", map[string]any{"memory_root": filepath.Join(root, "memory")})
+	act("", "agent-add", map[string]any{"agent": "orch", "role": "orchestrator"})
+	if _, err := service.call(ctx, project, "", "attach", map[string]any{"agent": "orch", "session_id": "session-orch"}); err != nil {
+		t.Fatal(err)
+	}
+	native.setSession(domain.Session{ID: "session-orch", Activity: domain.Activity{State: domain.ActivityIdle}, ProvisionState: domain.SessionProvisionReady})
+	// Clear the "Team agent ready" mail so only the broadcast is pending.
+	var inbox []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(act("", "inbox", map[string]any{"agent": "orch"}), &inbox); err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range inbox {
+		act("session-orch", "ack", map[string]any{"message": message.ID})
+	}
+	done := map[domain.ProjectID]bool{}
+	service.broadcastStartup(ctx, project, done)
+	service.broadcastStartup(ctx, project, done)
+	var exported struct {
+		Messages []struct {
+			Subject        string  `json:"subject"`
+			AcknowledgedAt *string `json:"acknowledged_at"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(act("", "export", map[string]any{}), &exported); err != nil {
+		t.Fatal(err)
+	}
+	notices := 0
+	for _, message := range exported.Messages {
+		if message.Subject == "Team context updated" {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("startup notices = %d, want exactly 1 per daemon run", notices)
+	}
+	for range 2 {
+		if err := service.dispatchProject(ctx, project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := native.sendCount(); got != 0 {
+		t.Fatalf("wake sends = %d; a context notice must never wake an idle agent", got)
+	}
+}
+
 // TestTeamSpawnConfigCarriesThePrincipalsModelChoice proves an agent's chosen
 // model reaches the native launch, and an empty choice keeps the harness default.
 func TestTeamSpawnConfigCarriesThePrincipalsModelChoice(t *testing.T) {

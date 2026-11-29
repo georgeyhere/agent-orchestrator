@@ -440,6 +440,31 @@ reconstructs attributable operations. If attribution is incomplete, review the
 memory diff, commit the operation's changes manually, then retry recovery.
 Read-only turns need no commit. Any agent may push.
 
+## Context updates for running agents
+
+Agents keep the instructions and datashard context they started with. To make
+agents that are already running pick up a change without restarting them,
+post a context-update notice to every running agent's mailbox:
+
+```sh
+ao team broadcast --reason "Datashard policy revised"
+```
+
+The daemon also broadcasts once per team project each time it starts, so a
+deploy or daemon restart reaches agents that stayed up through it. Code changes
+to the daemon, tools, or hooks still need that restart.
+
+Each agent with a native session that is not cancelled gets one notice. The
+next SessionStart, UserPromptSubmit, or PostToolUse hook injects a freshly
+built role, memory policy, and datashard context (threads get a fresh snapshot
+for their ask; the stored **Started with** snapshot is unchanged) and
+acknowledges the notice. Notices never wake an agent, never count toward its
+wake, and never block Stop, so idle, paused, or capped agents are not
+reawakened in a loop. They see the update on their next prompt or tool call. A
+newer broadcast supersedes notices an agent has not received yet. The
+Principal and the orchestrator may broadcast (`context-broadcast(reason)`).
+The event log records `context.broadcast` and each `context.delivered`.
+
 ## Portability and module boundaries
 
 The Go service embeds the Python package and extracts a versioned runtime under
