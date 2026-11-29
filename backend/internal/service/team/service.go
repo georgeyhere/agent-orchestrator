@@ -209,6 +209,9 @@ var publicOperations = map[string]bool{
 }
 
 func (s *Service) Execute(ctx context.Context, project domain.ProjectID, request Request) (json.RawMessage, error) {
+	if specOperations[request.Operation] {
+		return s.specOperation(ctx, project, request.Operation, request.Arguments)
+	}
 	if !publicOperations[request.Operation] {
 		return nil, apierr.Invalid("TEAM_OPERATION_UNKNOWN", "Unknown team operation", nil)
 	}

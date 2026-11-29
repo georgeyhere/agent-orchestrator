@@ -210,6 +210,9 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao team enable":          {},
 	"ao team export":          {},
 	"ao team inbox":           {},
+	"ao team spec":            {},
+	"ao team spec lint":       {},
+	"ao team spec render":     {},
 	"ao team status":          {},
 	"ao version":              {},
 

@@ -45,8 +45,21 @@ prerequisites. The section order is fixed and it holds no revision numbers, so
 it can be used verbatim as a wake prompt. `spec.RenderBrief` renders the whole
 brief for planners, reviewers and the GUI.
 
+## Command line
+
+```sh
+ao team spec lint brief.yaml [--task ID] [--base REV]
+ao team spec render brief.yaml [--task ID]
+```
+
+The daemon decodes, lints and renders. Lint lists the base commit's tree with
+`git ls-tree` (HEAD by default), so uncommitted files do not count, prints the
+findings as JSON and exits 1 when any finding blocks release. Render prints the
+brief, or one work order exactly as its worker will read it. Pass `-` to read
+from stdin.
+
 ## Not yet wired
 
-The package is pure and the team runtime does not call it yet. Storing briefs
+The team runtime does not store briefs or call the lint on release yet. Storing briefs
 as typed columns, `task-plan`, `ao team run` checks, the plan-back on
 `task-start` and rework causes land with the team runtime phases that own them.

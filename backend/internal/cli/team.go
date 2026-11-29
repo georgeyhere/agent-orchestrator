@@ -47,6 +47,7 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 	act.Flags().StringVar(&file, "file", "", "JSON argument file, or - for stdin")
 	act.MarkFlagsMutuallyExclusive("json", "file")
 	root.AddCommand(act)
+	root.AddCommand(newTeamSpecCommand(c, &projectID))
 	root.AddCommand(&cobra.Command{Use: "hook EVENT", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		session := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 		if !sessionIDPattern.MatchString(session) {
@@ -77,9 +78,17 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 }
 
 func (c *commandContext) teamAction(cmd *cobra.Command, projectID, operation string, arguments json.RawMessage) error {
-	project, err := c.resolveSpawnProject(cmd.Context(), projectID)
+	result, err := c.teamResult(cmd, projectID, operation, arguments)
 	if err != nil {
 		return err
+	}
+	return c.printTeamResult(result)
+}
+
+func (c *commandContext) teamResult(cmd *cobra.Command, projectID, operation string, arguments json.RawMessage) (json.RawMessage, error) {
+	project, err := c.resolveSpawnProject(cmd.Context(), projectID)
+	if err != nil {
+		return nil, err
 	}
 	var response struct {
 		Result json.RawMessage `json:"result"`
@@ -90,10 +99,14 @@ func (c *commandContext) teamAction(cmd *cobra.Command, projectID, operation str
 		Arguments json.RawMessage `json:"arguments"`
 	}{operation, strings.TrimSpace(os.Getenv("AO_SESSION_ID")), arguments}
 	if err := c.postJSON(cmd.Context(), "projects/"+url.PathEscape(project.ID)+"/team", request, &response); err != nil {
-		return err
+		return nil, err
 	}
+	return response.Result, nil
+}
+
+func (c *commandContext) printTeamResult(result json.RawMessage) error {
 	var output any
-	if err := json.Unmarshal(response.Result, &output); err != nil {
+	if err := json.Unmarshal(result, &output); err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(c.deps.Out)
