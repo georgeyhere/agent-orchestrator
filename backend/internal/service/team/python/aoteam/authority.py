@@ -28,13 +28,13 @@ SYSTEM = "system"
 LEGACY_PRINCIPAL = "operator"
 RESERVED_IDS = frozenset({PRINCIPAL, SYSTEM, LEGACY_PRINCIPAL})
 DEFAULT_PRINCIPAL_NAME = "Principal"
-TIERS = ("planner", "orchestrator", "chief", "worker")
+TIERS = ("planner", "orchestrator", "chief", "worker", "thread")
 
 # Relations resolve against the records an action touches. Each maps to
 # (record key, field naming the agent, phrase used in instructions/errors,
 # tiers that can hold the relation).
 RELATIONS = {
-    "draft.planner": ("draft", "planner", "the draft's planner", ("planner",)),
+    "draft.planner": ("draft", "planner", "the draft's planner", ("planner", "thread")),
     "mission.supervisor": ("mission", "supervisor", "the mission's supervisor", ("orchestrator", "chief")),
     "mission.orchestrator": ("mission", "orchestrator", "the mission's orchestrator", ("orchestrator",)),
     "task.worker": ("task", "worker", "the task's worker", ("worker",)),
@@ -78,6 +78,9 @@ RULES = {
     "mission.submit": rule("submit mission results for final signoff", PRINCIPAL, "mission.supervisor"),
     "mission.review": rule("give final mission signoff or request changes", PRINCIPAL, "mission.orchestrator"),
     "mission.block": rule("block or unblock a mission", PRINCIPAL, "mission.supervisor", "mission.orchestrator"),
+    "thread.create": rule("start a thread", PRINCIPAL),
+    "thread.close": rule("close or reopen a thread", PRINCIPAL),
+    "thread.promote": rule("promote a thread into a mission draft", PRINCIPAL),
     "mail.send": rule("send team mail", PRINCIPAL, *TIERS),
     "mail.read": rule("read an inbox", PRINCIPAL, "inbox.owner"),
     "mail.ack": rule("acknowledge mail you received", "message.recipient"),

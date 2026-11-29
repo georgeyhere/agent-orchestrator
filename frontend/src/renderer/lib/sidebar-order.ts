@@ -291,13 +291,37 @@ export type TeamThreadMission = {
 const LIVE_MISSION = new Set(["active", "blocked", "review"]);
 
 /**
- * Sidebar threads for a team project, mirroring the Claude app's main thread
- * with worker threads: the orchestrator first, then each live mission with its
- * chief and staffed workers under a mission caption, then team agents not on a
- * live mission, then the planner under "Plan", then ordinary sessions. Without
- * a live mission this is the reporting-line hierarchy.
+ * Sidebar rows for a team project. Lightweight threads (thread-tier agents)
+ * come first under "Threads", in the incoming order. The mission team follows,
+ * under "Team" when threads precede it: the orchestrator, each live mission
+ * with its chief and staffed workers under a mission caption, team agents not
+ * on a live mission, the planner under "Plan", then ordinary sessions. Without
+ * a live mission the team is shown as its reporting-line hierarchy.
  */
 export function applyTeamThreads<T extends { id: string }>(
+	sessions: readonly T[],
+	agents: readonly (TeamHierarchyAgent & { id: string })[],
+	missions: readonly TeamThreadMission[],
+): { sessions: T[]; rowMeta: Map<string, TeamRowMeta> } {
+	const threadSessions = new Set(agents.filter((agent) => agent.tier === "thread" && agent.session_id).map((agent) => agent.session_id));
+	const threads = sessions.filter((session) => threadSessions.has(session.id));
+	if (!threads.length) return applyMissionThreads(sessions, agents, missions);
+	const team = applyMissionThreads(
+		sessions.filter((session) => !threadSessions.has(session.id)),
+		agents.filter((agent) => agent.tier !== "thread"),
+		missions,
+	);
+	const rowMeta = new Map<string, TeamRowMeta>(
+		threads.map((session, index) => [session.id, { density: "standard", depth: 0, ...(index === 0 ? { label: "Threads" } : {}) }]),
+	);
+	team.sessions.forEach((session, index) => {
+		const row = team.rowMeta.get(session.id) ?? { density: "standard" as const, depth: 0 as const };
+		rowMeta.set(session.id, index === 0 && !row.label ? { ...row, label: "Team" } : row);
+	});
+	return { sessions: [...threads, ...team.sessions], rowMeta };
+}
+
+function applyMissionThreads<T extends { id: string }>(
 	sessions: readonly T[],
 	agents: readonly (TeamHierarchyAgent & { id: string })[],
 	missions: readonly TeamThreadMission[],

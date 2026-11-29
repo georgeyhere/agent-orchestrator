@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { TeamView, type TeamState } from "./TeamView";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), search: {} as Record<string, string> }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), navigate: vi.fn(), search: {} as Record<string, string> }));
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: mocks.get, POST: mocks.post },
 	apiErrorMessage: (error: { message: string }) => error.message,
 }));
 vi.mock("@tanstack/react-router", () => ({
 	useSearch: () => mocks.search,
+	useNavigate: () => mocks.navigate,
 	Link: ({ children, params }: { children: ReactNode; params?: { projectId: string; sessionId: string } }) => (
 		<a href={params ? `/projects/${params.projectId}/sessions/${params.sessionId}` : "#"}>{children}</a>
 	),
@@ -749,9 +750,9 @@ describe("project teams cleanup", () => {
 		);
 	});
 
-	it("opens on missions with no standing explainer, mailbox or workers tab", async () => {
+	it("opens on threads with no standing explainer, mailbox or workers tab", async () => {
 		mount();
-		expect(await screen.findByRole("tab", { name: "Missions" })).toHaveAttribute("aria-selected", "true");
+		expect(await screen.findByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true");
 		expect(screen.queryByRole("tab", { name: "Workers" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("tab", { name: "Mailbox" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("region", { name: "Team workflow" })).not.toBeInTheDocument();
@@ -939,5 +940,74 @@ describe("team review actions", () => {
 				arguments: { kind: "task", record: "ct1", revision: 2, approve: true, feedback: "Verified" },
 			},
 		});
+	});
+});
+
+function threadState(): TeamState {
+	const state = structuredClone(initial);
+	state.agents.push({ ...state.agents[0], id: "explore-export", tier: "thread", role: "thread", parent: null, provider: "claude-code", session_id: "project-9" });
+	state.threads = [{
+		id: "explore-export", agent: "explore-export", title: "Explore export", prompt: "Explore export\nCheck filters.",
+		bootstrap: "Project memory namespace: ao-1", status: "open", draft: null,
+		created_at: "2026-11-29T00:00:00Z", updated_at: "2026-11-29T00:00:00Z",
+	}];
+	return state;
+}
+
+const teamPost = (operation: string, arguments_: Record<string, unknown>) => [
+	"/api/v1/projects/{projectId}/team",
+	{ params: { path: { projectId: "project" } }, body: { operation, arguments: arguments_ } },
+];
+
+describe("threads", () => {
+	it("starts a thread from one ask with a derived ID and opens it once launched", async () => {
+		const state = structuredClone(initial);
+		serve(state);
+		mount();
+		fireEvent.change(await screen.findByLabelText("Thread ask"), { target: { value: "Explore export\nCheck filters." } });
+		fireEvent.click(screen.getByRole("button", { name: "Start thread" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-create", {
+			thread: "explore-export", prompt: "Explore export\nCheck filters.", title: "Explore export", provider: "claude-code", mode: "chat",
+		})));
+		serve(threadState());
+		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "project", sessionId: "project-9" },
+		}), { timeout: 5000 });
+	});
+
+	it("enables the team before the first thread of an unconfigured project", async () => {
+		serve({ ...initial, enabled: false });
+		mount();
+		expect(await screen.findByText("Starting the first thread connects this project to its datashard memory.")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("Thread ask"), { target: { value: "Map the auth flow" } });
+		fireEvent.click(screen.getByRole("button", { name: "Start thread" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-create", expect.objectContaining({ thread: "map-the-auth-flow" }))));
+		expect(mocks.post.mock.calls.map((call) => call[1].body.operation)).toEqual(["enable", "thread-create"]);
+	});
+
+	it("lists open threads with what they started with, and closes one", async () => {
+		serve(threadState());
+		mount();
+		const row = await screen.findByRole("article", { name: "Explore export" });
+		expect(within(row).getByText("Running")).toBeInTheDocument();
+		expect(within(row).getByText("Project memory namespace: ao-1")).toBeInTheDocument();
+		expect(within(row).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/projects/project/sessions/project-9");
+		fireEvent.click(within(row).getByRole("button", { name: "Close" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-close", { thread: "explore-export" })));
+	});
+
+	it("promotes a thread into a draft and can keep its agent as a worker", async () => {
+		serve(threadState());
+		mount();
+		const row = await screen.findByRole("article", { name: "Explore export" });
+		fireEvent.click(within(row).getByRole("button", { name: "Promote to mission" }));
+		const dialog = await screen.findByRole("dialog", { name: "Promote to mission" });
+		expect(within(dialog).getByLabelText("Mission title")).toHaveValue("Explore export");
+		fireEvent.change(within(dialog).getByLabelText("Acceptance criteria (optional)"), { target: { value: "Filters kept" } });
+		fireEvent.change(within(dialog).getByLabelText("Keep this agent on the mission"), { target: { value: "chief-one" } });
+		fireEvent.click(within(dialog).getByRole("button", { name: "Create draft" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-promote", {
+			thread: "explore-export", draft: "explore-export", objective: "Explore export", criteria: "Filters kept", supervisor: "chief-one",
+		})));
 	});
 });

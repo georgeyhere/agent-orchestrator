@@ -13,7 +13,7 @@ under `authority` for the GUI.
 | --- | --- | --- |
 | Principal | `principal` | The human who owns the project. The desktop GUI and any `ao team` call made outside a managed agent session act as the Principal. |
 | System | `system` | The daemon's own bookkeeping, such as launch failures and the "Team agent ready" mail. It holds no team authority. |
-| Agent | its team ID | A registered planner, orchestrator, chief, or worker, identified from its native AO session. |
+| Agent | its team ID | A registered planner, orchestrator, chief, worker, or thread, identified from its native AO session. |
 
 `principal`, `system`, and the legacy `operator` are reserved and cannot be
 used as agent IDs. A session attached to an agent that already has one of these
@@ -28,7 +28,9 @@ not rewritten.
 
 Execution authority flows from the Principal to the orchestrator to
 supervisors (chiefs, or the orchestrator on directly supervised missions) to
-workers. The planner facilitates planning and has no execution authority. The
+workers. The planner facilitates planning and has no execution authority.
+Thread agents sit outside this chain: each works directly with the Principal,
+has no supervisor, and holds no execution authority over other agents. The
 Principal's decision takes precedence.
 
 ## Rules
@@ -59,7 +61,10 @@ for example revision checks or "a chief may only create workers under itself".
 | `mission.submit` | Submit mission results for final signoff | the Principal, the mission's supervisor |
 | `mission.review` | Give final mission signoff or request changes | the Principal, the mission's orchestrator |
 | `mission.block` | Block or unblock a mission | the Principal, the mission's supervisor, the mission's orchestrator |
-| `mail.send` | Send team mail | the Principal, any planner, any orchestrator, any chief, any worker |
+| `thread.create` | Start a thread | the Principal |
+| `thread.close` | Close or reopen a thread | the Principal |
+| `thread.promote` | Promote a thread into a mission draft | the Principal |
+| `mail.send` | Send team mail | the Principal, any planner, any orchestrator, any chief, any worker, any thread |
 | `mail.read` | Read an inbox | the Principal, the inbox owner |
 | `mail.ack` | Acknowledge mail you received | the message's recipient |
 

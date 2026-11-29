@@ -5071,6 +5071,15 @@ describe("sidebar team hierarchy", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/teams", search: { project: "proj-1", tab: "missions" } });
 	});
 
+	it("offers New thread on a team project and opens the composer", async () => {
+		mockTeamState();
+		renderSidebar({ workspaces: [teamWorkspace] });
+		const threads = await screen.findByRole("list", { name: "Threads" });
+		expect(screen.queryByRole("list", { name: "Needs you" })).not.toBeInTheDocument();
+		fireEvent.click(within(threads).getByRole("button", { name: "New thread" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/teams", search: { project: "proj-1", tab: "threads", compose: true } });
+	});
+
 	it("lists a stopped orchestrator once and opens its session", async () => {
 		mockTeamState();
 		renderSidebar({ workspaces: [{ ...teamWorkspace, sessions: teamWorkspace.sessions.filter((item) => item.id === "p1-orch") }] });

@@ -109,6 +109,43 @@ def recover_operations(team, wiki, root, actor):
         track_operation(team, wiki, root, intent)
 
 
+def push_memory(root):
+    """Push the datashard checkout. Any agent may push; a failure is reported, never fatal."""
+    result = git(root, "push", check=False)
+    if result.returncode:
+        return {"pushed": False, "push_error": (result.stderr or result.stdout).strip() or "Git push failed"}
+    return {"pushed": True}
+
+
+def commit_edits(team, wiki, root, actor, message, push=False):
+    """Commit the actor's attributable memory edits, and optionally push them."""
+    with commit_lock(root):
+        recover_operations(team, wiki, root, actor)
+        edits = team.memory_pending(actor)
+        pending = []
+        for edit in edits:
+            path = (root / edit["path"]).resolve()
+            if not path.is_relative_to(root.resolve()):
+                raise ContractError("Memory path escaped the configured repository")
+            if not dirty(root, edit["path"]):
+                continue
+            if edit["baseline_dirty"] or not path.is_file() or file_hash(path) != edit["content_hash"]:
+                raise ContractError("Memory file contains unrelated changes. Reconcile ownership before committing " + edit["path"])
+            pending.append(edit["path"])
+        if pending:
+            # --only leaves unrelated staged and unstaged edits out of this commit.
+            git(root, "add", "--", *pending)
+            git(root, "commit", "--only", "-m", message, "--", *pending)
+        revision = git(root, "rev-parse", "HEAD").stdout.strip()
+        with team.store.connect(True) as db:
+            db.execute("DELETE FROM memory_edits WHERE actor=?", (actor,))
+            team.store.event(db, actor, "memory.committed", {"revision": revision, "paths": pending})
+        result = {"commit": revision, "paths": pending}
+        if push:
+            result.update(push_memory(root))
+        return result
+
+
 def execute(team, actor, operation, arguments):
     workspace = team.request.get("workspace_path")
     wiki = team.wiki()
@@ -138,28 +175,10 @@ def execute(team, actor, operation, arguments):
         return read_operations[operation](**arguments)
     if operation == "memory-commit":
         message = text(arguments.get("message"), "commit message", 200)
-        with commit_lock(root):
-            recover_operations(team, wiki, root, actor)
-            edits = team.memory_pending(actor)
-            pending = []
-            for edit in edits:
-                path = (root / edit["path"]).resolve()
-                if not path.is_relative_to(root.resolve()):
-                    raise ContractError("Memory path escaped the configured repository")
-                if not dirty(root, edit["path"]):
-                    continue
-                if edit["baseline_dirty"] or not path.is_file() or file_hash(path) != edit["content_hash"]:
-                    raise ContractError("Memory file contains unrelated changes. Reconcile ownership before committing " + edit["path"])
-                pending.append(edit["path"])
-            if pending:
-                # --only leaves unrelated staged and unstaged edits out of this commit.
-                git(root, "add", "--", *pending)
-                git(root, "commit", "--only", "-m", message, "--", *pending)
-            revision = git(root, "rev-parse", "HEAD").stdout.strip()
-            with team.store.connect(True) as db:
-                db.execute("DELETE FROM memory_edits WHERE actor=?", (actor,))
-                team.store.event(db, actor, "memory.committed", {"revision": revision, "paths": pending})
-            return {"commit": revision, "paths": pending}
+        push = arguments.get("push", False)
+        if type(push) is not bool:
+            raise ContractError("push must be a boolean")
+        return commit_edits(team, wiki, root, actor, message, push)
     if operation == "memory-recover":
         with commit_lock(root):
             recover_operations(team, wiki, root, actor)

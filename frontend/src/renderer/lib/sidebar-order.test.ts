@@ -171,6 +171,25 @@ describe("applyTeamThreads", () => {
 		expect(result.rowMeta.get("s-other")?.label).toBe("Sessions");
 	});
 
+	it("lists threads first under their own caption, then the team", () => {
+		const withThreads = [...agents, { id: "explore", tier: "thread", parent: null, session_id: "s-thread" }];
+		const result = applyTeamThreads([{ id: "s-thread" }, ...sessions], withThreads, [
+			{ id: "export", supervisor: "chief", workers: ["w1"], status: "active" },
+		]);
+		expect(result.sessions.map((session) => session.id).slice(0, 3)).toEqual(["s-thread", "s-orch", "s-chief"]);
+		expect(result.rowMeta.get("s-thread")).toEqual({ density: "standard", depth: 0, label: "Threads" });
+		expect(result.rowMeta.get("s-orch")).toEqual({ density: "standard", depth: 0, label: "Team" });
+		expect(result.rowMeta.get("s-chief")?.label).toBe("export");
+	});
+
+	it("captions the team after threads even without a live mission", () => {
+		const withThreads = [...agents, { id: "explore", tier: "thread", parent: null, session_id: "s-thread" }];
+		const result = applyTeamThreads([...sessions, { id: "s-thread" }], withThreads, []);
+		expect(result.sessions[0].id).toBe("s-thread");
+		expect(result.rowMeta.get("s-orch")?.label).toBe("Team");
+		expect(result.sessions.slice(1)).toEqual(applyTeamHierarchy(sessions, buildTeamSessionMeta(agents)).sessions);
+	});
+
 	it("falls back to the reporting-line hierarchy without a live mission", () => {
 		const result = applyTeamThreads(sessions, agents, [{ id: "old", supervisor: "chief", workers: ["w1"], status: "accepted" }]);
 		expect(result).toEqual(applyTeamHierarchy(sessions, buildTeamSessionMeta(agents)));

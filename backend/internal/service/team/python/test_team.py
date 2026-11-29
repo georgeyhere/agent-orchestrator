@@ -693,6 +693,124 @@ class TeamTests(unittest.TestCase):
         self.assertNotIn(unrelated.relative_to(self.memory).as_posix(), committed["paths"])
         self.assertIn("unrelated.md", git(self.memory, "status", "--porcelain").stdout)
 
+    def start_thread(self, thread="explore-export", prompt="Explore report export\nCheck how filters survive the export path."):
+        created = self.action("thread-create", {"thread": thread, "prompt": prompt, "provider": "claude-code", "mode": "chat"})
+        Team(self.request | {"operation": "attach", "arguments": {"agent": thread, "session_id": "session-" + thread}}).execute()
+        return created
+
+    def test_thread_starts_flat_with_its_ask_and_datashard_context(self):
+        self.action("memory-write", {"record": {"title": "Useful finding", "summary": "A durable observation", "body": "Verified local behavior", "kind": "finding", "scope": "project/team", "status": "active", "sources": ["user:2026-11-29:George confirmed it"]}}, "worker")
+        self.action("memory-commit", {"message": "Record useful finding"}, "worker")
+        created = self.start_thread(prompt="Useful finding follow-up\nRevisit the durable observation.")
+        self.assertEqual(created["title"], "Useful finding follow-up")
+        self.assertEqual(created["status"], "open")
+        self.assertIn(Team(self.request).wiki().project_id, created["bootstrap"])
+        self.assertIn("Useful finding", created["bootstrap"])
+        state = self.action("status")
+        agent = next(item for item in state["agents"] if item["id"] == "explore-export")
+        self.assertEqual((agent["tier"], agent["parent"]), ("thread", None))
+        self.assertEqual(state["threads"][0]["id"], "explore-export")
+        self.assertEqual(self.action("inbox", actor="explore-export"), [])
+        launch = Team(self.request | {"operation": "dispatch", "arguments": {}}).execute()
+        row = next(item for item in launch["agents"] if item["id"] == "explore-export")
+        self.assertEqual(row["title"], "Useful finding follow-up")
+        self.assertIn("Revisit the durable observation", row["prompt"])
+        self.assertIsNone(next(item for item in launch["agents"] if item["id"] == "worker")["prompt"])
+
+    def test_thread_instructions_carry_context_at_start_only(self):
+        self.start_thread()
+        text = Team(self.request | {"operation": "instructions", "arguments": {"agent": "explore-export"}}).execute()["text"]
+        self.assertIn("Project thread", text)
+        self.assertIn("Project context this thread started with", text)
+        self.assertIn("push true", text)
+        self.assertNotIn("Mission staffing is part of the spec", text)
+        start = self.action("hook", {"event": "SessionStart"}, "explore-export")["hookSpecificOutput"]["additionalContext"]
+        prompt = self.action("hook", {"event": "UserPromptSubmit"}, "explore-export")["hookSpecificOutput"]["additionalContext"]
+        bootstrap = self.action("status")["threads"][0]["bootstrap"]
+        self.assertIn(bootstrap, start)
+        self.assertNotIn(bootstrap, prompt)
+        self.assertFalse(Team(self.request | {"operation": "wake", "arguments": {"agent": "explore-export"}}).execute()["needed"])
+
+    def test_threads_are_started_only_by_the_principal_through_thread_create(self):
+        with self.assertRaisesRegex(ContractError, "thread-create"):
+            self.action("agent-add", {"agent": "sneaky", "role": "thread"})
+        with self.assertRaisesRegex(ContractError, "Only the Principal"):
+            self.action("thread-create", {"thread": "agent-thread", "prompt": "Do something"}, "orch")
+        self.start_thread()
+        with self.assertRaisesRegex(ContractError, "already in use"):
+            self.action("thread-create", {"thread": "worker", "prompt": "Collide"})
+
+    def test_thread_memory_is_not_enforced_and_close_backfills_it(self):
+        self.start_thread()
+        self.action("memory-write", {"record": {"title": "Thread finding", "summary": "Found while exploring", "body": "Evidence", "kind": "finding", "scope": "project/team", "status": "draft"}}, "explore-export")
+        self.assertEqual(self.action("hook", {"event": "Stop"}, "explore-export"), {})
+        before = git(self.memory, "rev-parse", "HEAD").stdout.strip()
+        closed = self.action("thread-close", {"thread": "explore-export"})
+        self.assertEqual(closed["status"], "done")
+        self.assertTrue(closed["backfill"]["paths"])
+        self.assertFalse(closed["backfill"]["pushed"])  # No remote in the test store: reported, not fatal.
+        self.assertNotEqual(git(self.memory, "rev-parse", "HEAD").stdout.strip(), before)
+        self.assertIn("Backfill memory from thread explore-export", git(self.memory, "log", "-1", "--pretty=%s").stdout)
+        dispatch = Team(self.request | {"operation": "dispatch", "arguments": {}}).execute()
+        self.assertNotIn("explore-export", [item["id"] for item in dispatch["agents"]])
+        reopened = self.action("thread-reopen", {"thread": "explore-export"})
+        self.assertEqual(reopened["status"], "open")
+
+    def test_memory_commit_can_push(self):
+        remote = self.root / "remote.git"
+        subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+        git(self.memory, "remote", "add", "origin", str(remote))
+        branch = git(self.memory, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        git(self.memory, "push", "-u", "origin", branch)
+        self.write_memory()
+        result = self.action("memory-commit", {"message": "Record and push", "push": True}, "worker")
+        self.assertTrue(result["pushed"])
+        self.assertEqual(git(remote, "rev-parse", branch).stdout.strip(), result["commit"])
+        with self.assertRaisesRegex(ContractError, "push must be a boolean"):
+            self.action("memory-commit", {"message": "Bad push", "push": "yes"}, "worker")
+
+    def test_promoting_a_thread_keeps_its_agent_and_seeds_a_draft(self):
+        self.start_thread()
+        draft = self.action("thread-promote", {"thread": "explore-export", "draft": "report-export", "criteria": "Filters preserved", "supervisor": "chief"})
+        self.assertEqual(draft["planner"], "explore-export")
+        self.assertEqual(draft["workers"], ["explore-export"])
+        self.assertIn("Original ask:", draft["plan"])
+        state = self.action("status")
+        agent = next(item for item in state["agents"] if item["id"] == "explore-export")
+        self.assertEqual((agent["tier"], agent["parent"], agent["session_id"]), ("worker", "chief", "session-explore-export"))
+        thread = state["threads"][0]
+        self.assertEqual((thread["status"], thread["draft"]), ("promoted", "report-export"))
+        self.assertTrue(self.action("inbox", actor="explore-export"))
+        updated = self.action("draft-update", {"draft": "report-export", "revision": 1, "objective": "Export reports with filters", "criteria": "Filters preserved", "plan": "Implement and verify", "supervisor": "chief"}, "explore-export")
+        mission = self.action("draft-release", {"draft": "report-export", "revision": updated["revision"]})
+        self.assertEqual((mission["supervisor"], mission["workers"]), ("chief", ["explore-export"]))
+        with self.assertRaisesRegex(ContractError, "open thread"):
+            self.action("thread-promote", {"thread": "explore-export", "draft": "again"})
+
+    def test_promoting_without_a_supervisor_leaves_the_thread_agent_as_author(self):
+        self.start_thread()
+        draft = self.action("thread-promote", {"thread": "explore-export", "draft": "report-export"})
+        self.assertEqual((draft["supervisor"], draft["workers"], draft["objective"]), (None, [], "Explore report export"))
+        agent = next(item for item in self.action("status")["agents"] if item["id"] == "explore-export")
+        self.assertEqual(agent["tier"], "thread")
+        with self.assertRaisesRegex(ContractError, "Only the Principal"):
+            self.action("thread-close", {"thread": "explore-export"}, "explore-export")
+
+
+    def test_mission_agents_start_with_datashard_context_for_their_work(self):
+        self.action("memory-write", {"record": {"title": "Export filters", "summary": "Filters survive CSV export", "body": "Verified", "kind": "finding", "scope": "project/team", "status": "active", "sources": ["user:2026-11-29:George confirmed it"]}}, "worker")
+        self.action("memory-commit", {"message": "Record export filters"}, "worker")
+        instructions = lambda agent: Team(self.request | {"operation": "instructions", "arguments": {"agent": agent}}).execute()["text"]
+        self.assertIn("Project context from datashard", instructions("worker"))
+        self.assertIn("Memory index", instructions("worker"))
+        self.assertNotIn("Export filters (", instructions("worker"))
+        self.action("mission-create", {"mission": "csv-export", "chief": "chief", "objective": "Keep export filters", "criteria": "Tests pass", "workers": ["worker"]}, "orch")
+        for agent in ("orch", "chief", "worker"):
+            self.assertIn("Export filters (", instructions(agent))
+        start = self.action("hook", {"event": "SessionStart"}, "worker")["hookSpecificOutput"]["additionalContext"]
+        prompt = self.action("hook", {"event": "UserPromptSubmit"}, "worker")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Export filters (", start)
+        self.assertNotIn("Export filters (", prompt)
 
 if __name__ == "__main__":
     unittest.main()
