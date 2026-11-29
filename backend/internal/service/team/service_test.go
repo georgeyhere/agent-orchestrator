@@ -456,3 +456,19 @@ func TestTeamHookFencesStaleLaunches(t *testing.T) {
 	}
 	hookCase("chat-no-descriptor", domain.SessionModeChat, "ignored", "boot-live", true)
 }
+
+func TestTeamSpawnConfigStartsThreadsWithTheirAsk(t *testing.T) {
+	title, ask := "Explore report export", "Explore report export\nCheck the filters."
+	thread := spawnConfig("project", nativeAgent{ID: "explore", Tier: "thread", Provider: "claude-code", RequestID: "team-x", Mode: "chat", Title: &title, Prompt: &ask})
+	if thread.Prompt != ask || thread.DisplayName != title || thread.Kind != domain.KindWorker || thread.ClientRequestID != "team-x" {
+		t.Fatalf("thread launch = %+v", thread)
+	}
+	worker := spawnConfig("project", nativeAgent{ID: "worker", Tier: "worker", Provider: "codex", RequestID: "team-y", Mode: "tui"})
+	if worker.Prompt != teamLaunchPrompt || worker.DisplayName != "worker (worker)" {
+		t.Fatalf("worker launch = %+v", worker)
+	}
+	orchestrator := spawnConfig("project", nativeAgent{ID: "orch", Tier: "orchestrator", RequestID: "team-z"})
+	if orchestrator.Kind != domain.KindOrchestrator || orchestrator.ClientRequestID != "" {
+		t.Fatalf("orchestrator launch = %+v", orchestrator)
+	}
+}

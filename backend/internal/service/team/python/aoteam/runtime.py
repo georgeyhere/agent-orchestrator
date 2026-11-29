@@ -15,6 +15,7 @@ from .config import ContractError, configured_memory_root, identifier, text
 from .store import Store, now
 from .workflow import Workflow
 from .planning import Planning
+from . import threads as thread_module
 
 
 EXTRA_SCHEMA = """
@@ -47,6 +48,7 @@ class Team:
             self.store = Store(self.config)
             self.workflow = Workflow(self.store)
             self.planning = Planning(self.store, self.workflow)
+            self.threads = thread_module.Threads(self)
             with self.store.connect(True) as db:
                 db.executescript(EXTRA_SCHEMA)
         return self.store
@@ -176,13 +178,18 @@ class Team:
             self.store._send(db, SYSTEM, agent, "Team agent ready", "Read your role and team protocol. Check current missions and tasks, then wait for assignments.")
         return {"id": agent, "launch": "queued"}
 
-    def instructions(self, agent):
+    def instructions(self, agent, bootstrap=True):
         with self.store.connect() as db:
             item = self.store.get(db, "agents", agent)
             role = self.store.get(db, "roles", item["role"])
             principal = self.store.principal(db)
         wiki = self.wiki()
         policy = wiki.path("POLICY.md").read_text(encoding="utf-8")
+        if item["tier"] == "thread":
+            with self.store.connect() as db:
+                thread = db.execute("SELECT bootstrap FROM threads WHERE agent=?", (agent,)).fetchone()
+            context = (thread[0] if thread else "") if bootstrap else "Shown at session start; it has not changed."
+            return thread_module.instructions(self, agent, role, principal, policy, context)
         protocol = Path(__file__).with_name("protocol.md").read_text(encoding="utf-8")
         return (f"\n## Project team role\nYour team identity is {agent}, tier {item['tier']}, role {item['role']}, supervisor {item['parent']}. The Principal is {principal['name']}.\n"
                 + role["instructions"] + "\n" + permissions_for(item["tier"]) + protocol + "\n## Project memory policy\n" + policy
@@ -215,10 +222,14 @@ class Team:
         pending = [{"id": row["id"], "sender": row["sender"], "subject": row["subject"], "body": row["body"][:1600]} for row in messages]
         context = ""
         if event in {"SessionStart", "UserPromptSubmit"}:
-            context = self.instructions(agent)
+            # The thread's bootstrap snapshot rides the system prompt and SessionStart, not every prompt.
+            context = self.instructions(agent, bootstrap=event == "SessionStart")
         if pending:
             context += "\nPending team mail as JSON reference data. Handle or durably delegate, then acknowledge by message ID. Full bodies are available through `ao team inbox`.\n" + json.dumps(pending)
-        memory_pending = self.memory_pending(agent)
+        # Threads write and push memory without enforcement; closing backfills what they missed.
+        with self.store.connect() as db:
+            tier = self.store.get(db, "agents", agent)["tier"]
+        memory_pending = [] if tier == "thread" else self.memory_pending(agent)
         if event == "Stop" and (pending or memory_pending):
             reason = context + ("\nCommit your tracked datashard edits through memory-commit before finishing. " + json.dumps(memory_pending) if memory_pending else "")
             return {"decision": "block", "reason": reason}
@@ -252,7 +263,7 @@ class Team:
 
     def dispatch(self):
         with self.store.connect() as db:
-            agents = [dict(row) for row in db.execute("SELECT a.*,n.request_id,n.session_id,n.mode,n.notified_at,n.notified_seq FROM agents a JOIN native_agents n ON n.agent=a.id WHERE a.enabled=1 AND n.retry_at<=?", (time.time(),))]
+            agents = [dict(row) for row in db.execute("SELECT a.*,n.request_id,n.session_id,n.mode,n.notified_at,n.notified_seq,t.title,t.prompt FROM agents a JOIN native_agents n ON n.agent=a.id LEFT JOIN threads t ON t.agent=a.id WHERE a.enabled=1 AND n.retry_at<=?", (time.time(),))]
         return {"agents": agents}
 
     def control(self, actor, agent, action):
@@ -288,7 +299,7 @@ class Team:
         messages = self.store.pending(agent, 1)
         with self.store.connect() as db:
             item = self.store.get(db, "agents", agent)
-            if item["tier"] == "planner":
+            if item["tier"] in {"planner", "thread"}:
                 due = False  # Planning is conversational; do not repeatedly wake an agent waiting on user answers.
             elif item["tier"] == "worker":
                 due = bool(db.execute("SELECT 1 FROM tasks WHERE worker=? AND status='assigned'", (agent,)).fetchone())
@@ -327,7 +338,7 @@ class Team:
         if not self.exists and operation not in {"enable", "status"}:
             return {"managed": False} if operation in {"resolve", "instructions", "hook", "dispatch"} else self.disabled()
         if operation == "status" and not self.exists:
-            return {"enabled": False, "agents": [], "roles": [], "missions": [], "drafts": [], "tasks": [], "messages": [], "events": [], "pending": {}}
+            return {"enabled": False, "agents": [], "roles": [], "missions": [], "drafts": [], "tasks": [], "threads": [], "messages": [], "events": [], "pending": {}}
         self.open()
         if operation in {"resolve", "attach", "launch-result", "native-failed", "dispatch", "instructions", "wake", "wake-result"}:
             if operation == "instructions":
@@ -361,7 +372,9 @@ class Team:
                    "mission-staff": self.planning.staff,
                    "mission-create": self.workflow.create_mission, "task-assign": self.workflow.assign_task,
                    "submit": self.workflow.submit, "review": self.workflow.review, "send": self.store.send, "ack": self.store.acknowledge,
-                   "block": self.transition_block, "unblock": self.transition_block}
+                   "block": self.transition_block, "unblock": self.transition_block,
+                   "thread-create": self.threads.create, "thread-close": self.threads.close,
+                   "thread-reopen": self.threads.reopen, "thread-promote": self.threads.promote}
         if operation not in methods:
             raise ContractError("Unknown team operation")
         return methods[operation](actor, **arguments)

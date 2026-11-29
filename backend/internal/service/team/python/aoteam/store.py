@@ -20,6 +20,7 @@ DEFAULT_ROLES = {
     "orchestrator": ("orchestrator", "Coordinate project chiefs. Define missions and acceptance criteria. Review evidence and give final mission signoff or request changes. You may also supervise workers directly: assign tasks only to staffed direct reports, review each submission, then record mission results and explicit final signoff."),
     "chief": ("chief", "Drive your mission to completion. Assign bounded tasks to workers, resolve blockers, verify their results, and submit the mission for orchestrator review."),
     "worker": ("worker", "Complete your assigned tasks, verify the result, and report precise evidence to your supervisor: your chief, or your orchestrator on a directly supervised mission. Escalate blockers promptly."),
+    "thread": ("thread", "Work directly with the Principal on the ask that started this thread, in your own conversation. There is no chief, roster, or sign-off: explore, decide with the Principal, make the changes, and report what you did and how you verified it. Ask in the conversation when the direction is unclear."),
 }
 
 
@@ -62,6 +63,10 @@ CREATE TABLE IF NOT EXISTS messages (
  created_at TEXT NOT NULL, dedupe_key TEXT, delivered_at TEXT, acknowledged_at TEXT,
  UNIQUE(sender, dedupe_key));
 CREATE INDEX IF NOT EXISTS inbox ON messages(recipient, acknowledged_at, seq);
+CREATE TABLE IF NOT EXISTS threads (
+ id TEXT PRIMARY KEY, agent TEXT NOT NULL UNIQUE REFERENCES agents(id), title TEXT NOT NULL,
+ prompt TEXT NOT NULL, bootstrap TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
+ draft TEXT REFERENCES drafts(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL,
  kind TEXT NOT NULL, payload TEXT NOT NULL);
@@ -77,7 +82,7 @@ class Store:
             db.executescript(SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("SELECT value FROM settings WHERE key='schema'").fetchone()
-            if version and version[0] not in {"1", "2", "3", "4"}:
+            if version and version[0] not in {"1", "2", "3", "4", "5"}:
                 raise ContractError("Unsupported state schema")
             # Additive upgrade of the Python-owned database preserves live teams.
             for table, column, declaration in (("agents", "revision", "INTEGER NOT NULL DEFAULT 1"),
@@ -91,7 +96,7 @@ class Store:
             if version and version[0] in {"1", "2", "3"}:
                 db.execute("UPDATE missions SET supervisor=chief WHERE supervisor IS NULL")
                 db.execute("UPDATE drafts SET supervisor=chief WHERE supervisor IS NULL")
-            db.execute("INSERT OR REPLACE INTO settings VALUES ('schema','4')")
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('schema','5')")
             binding = config.project / ".llmwiki.json"
             if binding.exists():
                 identity = json.loads(binding.read_text(encoding="utf-8"))
@@ -127,7 +132,7 @@ class Store:
 
     @staticmethod
     def get(db, table, key):
-        if table not in {"agents", "roles", "missions", "tasks", "messages", "drafts"}:
+        if table not in {"agents", "roles", "missions", "tasks", "messages", "drafts", "threads"}:
             raise ContractError("Unknown record type")
         row = db.execute(f"SELECT * FROM {table} WHERE id=?", (key,)).fetchone()
         if row is None:
@@ -205,7 +210,7 @@ class Store:
         identifier(role)
         text(instructions, "instructions")
         if tier not in DEFAULT_ROLES:
-            raise ContractError("Role tier must be planner, orchestrator, chief or worker")
+            raise ContractError("Role tier must be planner, orchestrator, chief, worker or thread")
         with self.connect(True) as db:
             decision = authorize(self, db, actor, "role.create")
             db.execute("INSERT INTO roles VALUES (?,?,?)", (role, tier, instructions))
@@ -216,7 +221,7 @@ class Store:
         with self.connect(True) as db:
             return self.register_agent(db, actor, agent, role, parent, provider)
 
-    def register_agent(self, db, actor, agent, role, parent=None, provider="codex"):
+    def register_agent(self, db, actor, agent, role, parent=None, provider="codex", thread=False):
         identifier(agent)
         if agent in RESERVED_IDS:
             raise ContractError(f"{agent} is reserved for the Principal and the system")
@@ -226,9 +231,14 @@ class Store:
         caller = self.caller(db, decision)
         definition = self.get(db, "roles", role)
         tier = definition["tier"]
+        if (tier == "thread") != thread:
+            raise ContractError("Start thread agents with thread-create" if tier == "thread" else "thread-create needs a thread role")
         if caller and (tier == "orchestrator" or (caller["tier"] == "chief" and (tier != "worker" or parent != actor))):
             raise ContractError("Chiefs may create their workers. Orchestrators may create chiefs and workers")
-        if tier in {"orchestrator", "planner"}:
+        if tier == "thread":
+            if parent:
+                raise ContractError("Threads have no parent")
+        elif tier in {"orchestrator", "planner"}:
             if parent:
                 raise ContractError("Project planners and orchestrators have no parent")
             if db.execute("SELECT 1 FROM agents WHERE tier=?", (tier,)).fetchone():
@@ -306,7 +316,7 @@ class Store:
 
     def snapshot(self):
         with self.connect() as db:
-            result = {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in ("roles", "agents", "missions", "tasks", "drafts")}
+            result = {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in ("roles", "agents", "missions", "tasks", "drafts", "threads")}
             for table in ("missions", "drafts"):
                 result[table] = [self.get(db, table, item["id"]) for item in result[table]]
             result["messages"] = [dict(row) for row in db.execute("SELECT * FROM messages ORDER BY seq DESC LIMIT 100")]

@@ -353,6 +353,40 @@ type nativeAgent struct {
 	SessionID  *string            `json:"session_id"`
 	Mode       domain.SessionMode `json:"mode"`
 	NotifiedAt float64            `json:"notified_at"`
+	// Title and Prompt are set for thread agents: the thread's name and the
+	// Principal's ask that starts it.
+	Title  *string `json:"title"`
+	Prompt *string `json:"prompt"`
+}
+
+const teamLaunchPrompt = "Read your project team role, run `ao team inbox`, and handle assigned work. Follow llmwiki and datashard protocols."
+
+// spawnConfig is the native launch request for a queued team agent. A thread
+// starts with the Principal's own ask and is named by its title; other agents
+// start by reading their role and inbox.
+func spawnConfig(project domain.ProjectID, agent nativeAgent) ports.SpawnConfig {
+	kind := domain.KindWorker
+	requestID := agent.RequestID
+	if agent.Tier == "orchestrator" {
+		kind = domain.KindOrchestrator
+		requestID = ""
+	}
+	prompt := teamLaunchPrompt
+	displayName := agent.ID + " (" + agent.Tier + ")"
+	if agent.Prompt != nil && strings.TrimSpace(*agent.Prompt) != "" {
+		prompt = *agent.Prompt
+		if agent.Title != nil && strings.TrimSpace(*agent.Title) != "" {
+			displayName = *agent.Title
+		}
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(agent.RequestID)))
+	return ports.SpawnConfig{
+		ProjectID: project, Kind: kind, Harness: domain.AgentHarness(agent.Provider),
+		ClientRequestID: requestID, ClientRequestHash: hash, RequestedMode: agent.Mode,
+		DisplayName: displayName, DisplayNameExplicit: true,
+		Prompt: prompt,
+		Async:  true,
+	}
 }
 
 func (s *Service) dispatchProject(ctx context.Context, project domain.ProjectID) error {
@@ -371,20 +405,7 @@ func (s *Service) dispatchProject(ctx context.Context, project domain.ProjectID)
 			return ctx.Err()
 		}
 		if agent.SessionID == nil {
-			kind := domain.KindWorker
-			requestID := agent.RequestID
-			if agent.Tier == "orchestrator" {
-				kind = domain.KindOrchestrator
-				requestID = ""
-			}
-			hash := fmt.Sprintf("%x", sha256.Sum256([]byte(agent.RequestID)))
-			session, _, _, launchErr := s.sessions.Spawn(ctx, ports.SpawnConfig{
-				ProjectID: project, Kind: kind, Harness: domain.AgentHarness(agent.Provider),
-				ClientRequestID: requestID, ClientRequestHash: hash, RequestedMode: agent.Mode,
-				DisplayName: agent.ID + " (" + agent.Tier + ")", DisplayNameExplicit: true,
-				Prompt: "Read your project team role, run `ao team inbox`, and handle assigned work. Follow llmwiki and datashard protocols.",
-				Async:  true,
-			})
+			session, _, _, launchErr := s.sessions.Spawn(ctx, spawnConfig(project, agent))
 			arguments := map[string]any{"agent": agent.ID}
 			if launchErr != nil {
 				arguments["error"] = launchErr.Error()
