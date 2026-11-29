@@ -653,12 +653,17 @@ class TeamTests(unittest.TestCase):
         unrelated.write_text("user edit", encoding="utf-8")
         git(self.memory, "add", "unrelated.txt")
         self.write_memory()
-        self.assertEqual(self.action("hook", {"event": "Stop"}, "worker")["decision"], "block")
+        self.assertTrue(self.pending_memory("worker"))
         commit = self.action("memory-commit", {"message": "Record useful finding"}, "worker")
         self.assertTrue(commit["paths"])
         self.assertIn("A  unrelated.txt", git(self.memory, "status", "--porcelain").stdout)
         self.assertNotIn("unrelated.txt", git(self.memory, "show", "--pretty=format:", "--name-only", "HEAD").stdout)
-        self.assertEqual(self.action("hook", {"event": "Stop"}, "worker"), {})
+        self.assertEqual(self.pending_memory("worker"), [])
+
+    def pending_memory(self, agent):
+        team = Team(self.request)
+        team.open()
+        return team.memory_pending(agent)
 
     def test_memory_commit_refuses_intervening_changes(self):
         result = self.write_memory()
@@ -673,11 +678,10 @@ class TeamTests(unittest.TestCase):
         with patch("aoteam.memory.track_operation", side_effect=OSError("Simulated interruption")):
             with self.assertRaises(OSError):
                 self.write_memory()
-        pending = self.action("hook", {"event": "Stop"}, "worker")
-        self.assertEqual(pending["decision"], "block")
+        self.assertTrue(self.pending_memory("worker"))
         committed = self.action("memory-commit", {"message": "Recover interrupted finding"}, "worker")
         self.assertTrue(committed["paths"])
-        self.assertEqual(self.action("hook", {"event": "Stop"}, "worker"), {})
+        self.assertEqual(self.pending_memory("worker"), [])
 
     def test_memory_operation_tracks_only_its_own_page_and_event(self):
         import aoteam.memory as module
@@ -693,8 +697,8 @@ class TeamTests(unittest.TestCase):
         self.assertNotIn(unrelated.relative_to(self.memory).as_posix(), committed["paths"])
         self.assertIn("unrelated.md", git(self.memory, "status", "--porcelain").stdout)
 
-    def start_thread(self, thread="explore-export", prompt="Explore report export\nCheck how filters survive the export path."):
-        created = self.action("thread-create", {"thread": thread, "prompt": prompt, "provider": "claude-code", "mode": "chat"})
+    def start_thread(self, thread="explore-export", prompt="Explore report export\nCheck how filters survive the export path.", model=None):
+        created = self.action("thread-create", {"thread": thread, "prompt": prompt, "provider": "claude-code", "mode": "chat", "model": model})
         Team(self.request | {"operation": "attach", "arguments": {"agent": thread, "session_id": "session-" + thread}}).execute()
         return created
 
@@ -880,6 +884,64 @@ class TeamTests(unittest.TestCase):
         self.assertIn("Export filters (", start)
         self.assertEqual(self.action("status")["threads"][0]["bootstrap"], stored)
         self.assertEqual(self.action("inbox", actor="explore-export"), [])
+
+    def test_any_agent_may_leave_memory_uncommitted_and_sign_off_backfills_it(self):
+        self.action("mission-create", {"mission": "csv-export", "chief": "chief", "objective": "Keep export filters", "criteria": "Tests pass", "workers": ["worker"]}, "orch")
+        task = self.action("task-assign", {"task": "filters", "mission": "csv-export", "worker": "worker", "objective": "Keep filters"}, "chief")
+        for agent in ("orch", "chief", "worker"):
+            self.clear_mail(agent)
+        self.write_memory()
+        # No tier is held at Stop for memory: agents commit and push on their own.
+        self.assertEqual(self.action("hook", {"event": "Stop"}, "worker"), {})
+        submitted = self.action("submit", {"kind": "task", "record": "filters", "revision": task["revision"], "result": "Done", "evidence": "Tests pass"}, "worker")
+        accepted = self.action("review", {"kind": "task", "record": "filters", "revision": submitted["revision"], "approve": True, "feedback": "Accepted"}, "chief")
+        self.assertEqual(accepted["status"], "accepted")
+        self.assertTrue(accepted["backfill"]["paths"])
+        self.assertFalse(accepted["backfill"]["pushed"])  # No remote in the test store: reported, not fatal.
+        self.assertIn("Backfill memory from task filters", git(self.memory, "log", "-1", "--pretty=%s").stdout)
+        self.assertEqual(self.pending_memory("worker"), [])
+        kinds = [event["kind"] for event in self.action("export")["events"]]
+        self.assertIn("memory.backfilled", kinds)
+
+    def test_returned_work_is_not_backfilled(self):
+        self.action("mission-create", {"mission": "csv-export", "chief": "chief", "objective": "Keep export filters", "criteria": "Tests pass", "workers": ["worker"]}, "orch")
+        task = self.action("task-assign", {"task": "filters", "mission": "csv-export", "worker": "worker", "objective": "Keep filters"}, "chief")
+        self.write_memory()
+        submitted = self.action("submit", {"kind": "task", "record": "filters", "revision": task["revision"], "result": "Done", "evidence": "Tests pass"}, "worker")
+        returned = self.action("review", {"kind": "task", "record": "filters", "revision": submitted["revision"], "approve": False, "feedback": "Add a test"}, "chief")
+        self.assertNotIn("backfill", returned)
+        self.assertTrue(self.pending_memory("worker"))
+
+    def test_agent_instructions_say_memory_is_pushed_freely(self):
+        text = Team(self.request | {"operation": "instructions", "arguments": {"agent": "worker"}}).execute()["text"]
+        self.assertIn("memory-commit(message,push)", text)
+        self.assertIn("write, commit, and push the project's datashard freely", text)
+        self.assertNotIn("Push only when separately authorized", text)
+
+    def test_principal_chooses_harness_and_model_per_agent_and_thread(self):
+        self.action("agent-add", {"agent": "strong-worker", "role": "worker", "parent": "chief", "provider": "claude-code", "mode": "chat", "model": " claude-opus-5-5 "})
+        self.start_thread(thread="cheap-thread", model="gpt-5-mini")
+        dispatch = {row["id"]: row for row in Team(self.request | {"operation": "dispatch", "arguments": {}}).execute()["agents"]}
+        self.assertEqual((dispatch["strong-worker"]["provider"], dispatch["strong-worker"]["mode"], dispatch["strong-worker"]["model"]), ("claude-code", "chat", "claude-opus-5-5"))
+        self.assertEqual(dispatch["cheap-thread"]["model"], "gpt-5-mini")
+        self.assertIsNone(dispatch["worker"]["model"])  # Empty keeps the harness's default model.
+        with self.assertRaisesRegex(ContractError, "no spaces"):
+            self.action("agent-add", {"agent": "bad-model", "role": "worker", "parent": "chief", "model": "two words"})
+        with self.assertRaisesRegex(ContractError, "must be codex, muse or claude-code"):
+            self.action("thread-create", {"thread": "ollama", "prompt": "Try it", "provider": "ollama"})
+        with self.assertRaisesRegex(ContractError, "terminal interface"):
+            self.action("thread-create", {"thread": "muse-chat", "prompt": "Try it", "provider": "muse", "mode": "chat"})
+
+    def test_promotion_keeps_the_threads_harness_model_and_links_the_draft(self):
+        self.start_thread(model="claude-opus-5-5")
+        draft = self.action("thread-promote", {"thread": "explore-export", "draft": "report-export"})
+        self.assertEqual(draft["thread"], "explore-export")
+        agent = next(item for item in self.action("status")["agents"] if item["id"] == "explore-export")
+        self.assertEqual((agent["provider"], agent["mode"], agent["model"]), ("claude-code", "chat", "claude-opus-5-5"))
+        promoted = [e for e in self.action("export")["events"] if e["kind"] == "thread.promoted"]
+        self.assertIn('"model": "claude-opus-5-5"', promoted[0]["payload"])
+        text = Team(self.request | {"operation": "instructions", "arguments": {"agent": "explore-export"}}).execute()["text"]
+        self.assertIn("promoted this thread into mission draft report-export", text)
 
 if __name__ == "__main__":
     unittest.main()

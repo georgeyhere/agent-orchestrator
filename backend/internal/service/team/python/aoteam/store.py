@@ -8,7 +8,7 @@ import sqlite3
 import uuid
 
 from .authority import DEFAULT_PRINCIPAL_NAME, PRINCIPAL, RESERVED_IDS, RULES, authorize
-from .config import ContractError, identifier, text
+from .config import HARNESSES, ContractError, identifier, text
 
 
 def now():
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS roles (
  id TEXT PRIMARY KEY, tier TEXT NOT NULL, instructions TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents (
  id TEXT PRIMARY KEY, tier TEXT NOT NULL, role TEXT NOT NULL REFERENCES roles(id),
- parent TEXT REFERENCES agents(id), provider TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+ parent TEXT REFERENCES agents(id), provider TEXT NOT NULL, model TEXT, enabled INTEGER NOT NULL DEFAULT 1,
  last_error TEXT, cancelled INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS missions (
  id TEXT PRIMARY KEY, chief TEXT NOT NULL REFERENCES agents(id),
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS drafts (
  supervisor TEXT REFERENCES agents(id),
  objective TEXT NOT NULL, criteria TEXT NOT NULL DEFAULT '', plan TEXT NOT NULL DEFAULT '',
  status TEXT NOT NULL DEFAULT 'draft', revision INTEGER NOT NULL DEFAULT 1,
- mission TEXT UNIQUE REFERENCES missions(id));
+ mission TEXT UNIQUE REFERENCES missions(id), thread TEXT);
 CREATE TABLE IF NOT EXISTS tasks (
  id TEXT PRIMARY KEY, mission TEXT NOT NULL REFERENCES missions(id), worker TEXT NOT NULL REFERENCES agents(id),
  objective TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'assigned', revision INTEGER NOT NULL DEFAULT 1,
@@ -96,7 +96,9 @@ class Store:
             for table, column, declaration in (("agents", "revision", "INTEGER NOT NULL DEFAULT 1"),
                                                 ("missions", "plan", "TEXT NOT NULL DEFAULT ''"),
                                                 ("missions", "supervisor", "TEXT REFERENCES agents(id)"),
-                                                ("drafts", "supervisor", "TEXT REFERENCES agents(id)")):
+                                                ("drafts", "supervisor", "TEXT REFERENCES agents(id)"),
+                                                ("agents", "model", "TEXT"),
+                                                ("drafts", "thread", "TEXT")):
                 if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
             if version and version[0] in {"1", "2"}:
@@ -225,15 +227,11 @@ class Store:
             self.record(db, decision, "role.created", {"id": role, "tier": tier})
         return {"id": role}
 
-    def add_agent(self, actor, agent, role, parent=None, provider="codex"):
-        with self.connect(True) as db:
-            return self.register_agent(db, actor, agent, role, parent, provider)
-
-    def register_agent(self, db, actor, agent, role, parent=None, provider="codex", thread=False):
+    def register_agent(self, db, actor, agent, role, parent=None, provider="codex", thread=False, model=None):
         identifier(agent)
         if agent in RESERVED_IDS:
             raise ContractError(f"{agent} is reserved for the Principal and the system")
-        if provider not in {"codex", "muse", "claude-code"}:
+        if provider not in HARNESSES:
             raise ContractError("Unknown agent provider")
         decision = authorize(self, db, actor, "agent.create")
         caller = self.caller(db, decision)
@@ -262,8 +260,8 @@ class Store:
                 raise ContractError("Worker supervisor must belong to this orchestrator")
             if caller and tier == "chief" and parent != actor:
                 raise ContractError("Chief must belong to this orchestrator")
-        db.execute("INSERT INTO agents(id,tier,role,parent,provider) VALUES (?,?,?,?,?)", (agent, tier, role, parent, provider))
-        self.record(db, decision, "agent.created", {"id": agent, "role": role, "parent": parent, "provider": provider})
+        db.execute("INSERT INTO agents(id,tier,role,parent,provider,model) VALUES (?,?,?,?,?,?)", (agent, tier, role, parent, provider, model))
+        self.record(db, decision, "agent.created", {"id": agent, "role": role, "parent": parent, "provider": provider, "model": model})
         return {"id": agent}
 
     def control(self, actor, agent, action):

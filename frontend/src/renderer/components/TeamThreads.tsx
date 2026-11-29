@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { TeamAction, TeamState } from "./TeamView";
-import { providerLabel } from "./TeamView";
+import { HARNESSES, harnessLabel, providerLabel } from "./TeamView";
+import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { NameField, TeamDialog } from "./TeamDialog";
 import { uniqueId } from "../lib/team-ids";
@@ -18,23 +19,27 @@ export type Thread = {
 	updated_at: string;
 };
 
-const PROVIDERS = ["claude-code", "codex", "muse"] as const;
 const choiceKey = (projectId: string) => `ao.team-thread-choice.${projectId}`;
+type Choice = { provider: string; mode: string; model: string };
 
-/** The provider and interface last used for a project's threads, remembered per viewer. */
-function rememberedChoice(projectId: string): { provider: string; mode: string } {
+/** The provider, interface and model last used for a project's threads, remembered per viewer. */
+function rememberedChoice(projectId: string): Choice {
 	try {
-		const saved = JSON.parse(localStorage.getItem(choiceKey(projectId)) ?? "null") as { provider?: string; mode?: string } | null;
-		if (saved?.provider && PROVIDERS.includes(saved.provider as (typeof PROVIDERS)[number])) {
-			return { provider: saved.provider, mode: saved.provider === "muse" ? "tui" : saved.mode === "tui" ? "tui" : "chat" };
+		const saved = JSON.parse(localStorage.getItem(choiceKey(projectId)) ?? "null") as Partial<Choice> | null;
+		if (saved?.provider && HARNESSES.includes(saved.provider as (typeof HARNESSES)[number])) {
+			return {
+				provider: saved.provider,
+				mode: saved.provider === "muse" ? "tui" : saved.mode === "tui" ? "tui" : "chat",
+				model: typeof saved.model === "string" ? saved.model : "",
+			};
 		}
 	} catch {
 		// Storage can be unavailable; fall back to the default.
 	}
-	return { provider: "claude-code", mode: "chat" };
+	return { provider: "claude-code", mode: "chat", model: "" };
 }
 
-function rememberChoice(projectId: string, choice: { provider: string; mode: string }) {
+function rememberChoice(projectId: string, choice: Choice) {
 	try {
 		localStorage.setItem(choiceKey(projectId), JSON.stringify(choice));
 	} catch {
@@ -106,7 +111,8 @@ export function TeamThreads({
 		if (!ask || !thread || busy) return;
 		if (!enabled && !(await onEnable())) return;
 		rememberChoice(projectId, choice);
-		if (await onAction("thread-create", { thread, prompt: ask, title, provider: choice.provider, mode: choice.mode })) {
+		const model = choice.model.trim();
+		if (await onAction("thread-create", { thread, prompt: ask, title, provider: choice.provider, mode: choice.mode, ...(model ? { model } : {}) })) {
 			setPrompt("");
 			setStarting(thread);
 		}
@@ -153,7 +159,7 @@ export function TeamThreads({
 					<span className="shrink-0 text-xs text-muted-foreground">{state_}</span>
 				</div>
 				<p className="mt-1 text-sm text-muted-foreground">
-					{[agent ? providerLabel(agent.provider) : null, new Date(thread.updated_at).toLocaleString()].filter(Boolean).join(" · ")}
+					{[agent ? harnessLabel(agent) : null, new Date(thread.updated_at).toLocaleString()].filter(Boolean).join(" · ")}
 				</p>
 				{agent?.launch_error && <p className="mt-1 text-sm text-destructive">{agent.launch_error}</p>}
 				<details className="mt-1 text-sm">
@@ -219,10 +225,10 @@ export function TeamThreads({
 						value={choice.provider}
 						onChange={(event) => {
 							const provider = event.target.value;
-							setChoice({ provider, mode: provider === "muse" ? "tui" : choice.mode });
+							setChoice({ ...choice, provider, mode: provider === "muse" ? "tui" : choice.mode });
 						}}
 					>
-						{PROVIDERS.map((provider) => (
+						{HARNESSES.map((provider) => (
 							<option key={provider} value={provider}>
 								{providerLabel(provider)}
 							</option>
@@ -238,6 +244,13 @@ export function TeamThreads({
 						<option value="chat">Chat</option>
 						<option value="tui">Terminal</option>
 					</select>
+					<Input
+						aria-label="Thread model"
+						placeholder="Default model"
+						value={choice.model}
+						onChange={(event) => setChoice({ ...choice, model: event.target.value })}
+						className="h-8 w-48"
+					/>
 					<Button type="submit" disabled={busy || !prompt.trim()}>
 						{starting ? "Starting…" : "Start thread"}
 					</Button>

@@ -1,5 +1,34 @@
 # Project teams
 
+## Usage model
+
+- **Project.** A folder plus its datashard area: the repository AO manages and
+  the llmwiki namespace bound to it by `.llmwiki.json`. Every agent works under
+  one project.
+- **Orchestrator.** The project's primary agent and main thread. It
+  coordinates the team, gives final mission sign-off, and backfills datashard
+  edits agents leave behind.
+- **Threads.** Loose work, started by the Principal from one ask. A thread is a
+  single worker with no supervisor, roster, or sign-off that talks to the rest
+  of the team through the mailbox. The Principal picks its agent.
+- **Missions.** Longer-running, hardened work. A mission is defined with the
+  planner as a draft, or directly with the orchestrator, and is carried out by
+  a **chief**, who either implements it or delegates bounded tasks to a crew of
+  workers. The mission spec names the exact staffing. The orchestrator itself
+  can also supervise a mission directly.
+- **Promotion** is the bridge between the two. Any open thread can become a
+  mission draft without losing its ask, its starting context, or its
+  conversation. See [Promote a thread](#promote-a-thread-to-a-mission).
+- **Agent choice.** For every thread and every team agent (orchestrator,
+  planner, chief, worker) the Principal picks a harness (Claude Code, Codex, or
+  Muse), an interface, and optionally a model. See
+  [Choose the agent](#choose-the-agent).
+- **Datashard.** Every agent starts with project context from datashard and may
+  write, commit, and push it freely. Nothing enforces it; the orchestrator only
+  backfills gaps. See [llmwiki and datashard](#llmwiki-and-datashard).
+- **Authority.** Only a task's supervisor (or the Principal) signs it off; see
+  [team-authority.md](team-authority.md). Everything runs on one host today.
+
 This fork adds a Python workflow service for project orchestrators, mission chiefs,
 specialized workers, persistent mail, and llmwiki/datashard knowledge. AO owns
 native Codex processes, conversations, worktrees, and agent recovery. The existing
@@ -9,6 +38,26 @@ Chiefs use AO's native worker runtime. Their team tier defines their authority i
 the workflow. Each project team has one orchestrator, optionally one planner, and
 any number of chiefs and workers. Custom roles have a fixed tier and their own
 standing instructions.
+## Choose the agent
+
+The Principal chooses the agent for every thread and every team agent, so each
+mission role (orchestrator, planner, chief, worker) can run on a different one.
+A choice is three fields, stored with the agent and used on every launch and
+resume:
+
+| Field | Values |
+| --- | --- |
+| `provider` | `claude-code`, `codex`, or `muse` |
+| `mode` | `chat` or `tui` (Muse is `tui` only) |
+| `model` | Optional model ID passed to the harness, such as `claude-opus-5-5` or `gpt-5.5`. Blank keeps the harness's default model. |
+
+AO does not check the model ID against a catalog; an ID the harness does not
+know fails the launch, and the error shows on the agent. A promoted thread keeps
+its harness, interface, and model. The New thread box and the Spawn agent dialog
+both have a Model field; the thread box remembers the last choice per project.
+There is no per-agent endpoint setting: each harness uses its own login and
+configuration.
+
 Team providers are Codex (Terminal UI and Chat), Muse Code (Terminal UI), and
 Claude Code (Terminal UI and Chat). All receive the team mailbox hooks and
 llmwiki/datashard instructions. On Windows, Muse is discovered on PATH or at
@@ -115,7 +164,8 @@ For example, to configure this Windows user's existing datashard:
 3. Enable its team. This validates llmwiki and creates a stable `.llmwiki.json`
    binding if the project needs one. Existing namespaces are preserved.
 4. Spawn an orchestrator, then chiefs under it and workers under their chiefs.
-   Choose a role and provider: Codex Terminal UI/Chat, Muse Terminal UI, or Claude Code Terminal UI/Chat.
+   Choose a role, a provider (Codex Terminal UI/Chat, Muse Terminal UI, or
+   Claude Code Terminal UI/Chat), and optionally a model.
 5. Use Create planner to add a project planner, normally in Chat mode. Open its
    conversation through Work with planner. Request mission planning with a draft
    ID and goal, then refine the brief, acceptance criteria, constraints, and plan
@@ -139,7 +189,7 @@ native conversation. Open session uses AO's existing conversation or terminal UI
 
 Threads are the default way to start work. On the **Threads** tab (or **New
 thread** in a team project's sidebar), type what you want to work on and choose
-a provider and interface. The first line becomes the thread's title. On a
+a provider, interface, and optional model. The first line becomes the thread's title. On a
 project without a team, starting the first thread enables the team, which
 connects the project to its datashard memory.
 
@@ -151,20 +201,34 @@ in its system prompt and at SessionStart, and starts with the ask as its first
 prompt. If memory is unavailable the thread still starts and the snapshot says
 so. **Started with** on each row shows the ask and the snapshot.
 
-Thread agents write and push datashard themselves, with `memory-commit` and
-`push: true` or with git; nothing enforces it and their Stop hook never blocks
-on memory. **Close** stops dispatch for the thread and backfills: it commits
-and pushes any tracked memory edits the thread left behind. **Reopen** resumes
-it. **Promote to mission** creates a mission draft whose plan carries the
-original ask and context. The thread agent becomes the draft's author and can
-revise it with `draft-update`. Optionally it joins the mission as a worker under
-a chosen supervisor, keeping its conversation. Release the draft from Planning
-as usual. In the sidebar, open threads list first under **Threads**, then the
-mission team under **Team**.
+Thread agents write and push datashard themselves, like every other agent.
+**Close** stops dispatch for the thread and backfills: it commits and pushes
+any tracked memory edits the thread left behind. **Reopen** resumes it. In the
+sidebar, open threads list first under **Threads**, then the mission team under
+**Team**.
+
+### Promote a thread to a mission
+
+When loose work turns out to need a hardened mission, promote the thread
+instead of starting over. **Promote to mission** (`thread-promote`):
+
+1. Creates a mission draft whose plan carries the thread's original ask and the
+   datashard context it started with. The draft records the thread it came from
+   (`thread`), and Planning shows "Promoted from thread …".
+2. Makes the thread's agent the draft's author, so it can keep refining the
+   objective, criteria, and plan with you through `draft-update`. Its harness,
+   interface, model, and conversation are unchanged.
+3. Optionally, with a `supervisor`, moves the agent into the mission team as a
+   worker under that chief or the orchestrator and staffs it on the draft. It
+   keeps its conversation and now gets mission instructions.
+4. Marks the thread `promoted`. It stays visible with a link to its draft.
+
+Nothing executes until you release the draft from Planning, exactly as for a
+planner's draft. Only the Principal promotes.
 
 | Operation | Arguments |
 | --- | --- |
-| `thread-create` | `thread`, `prompt`, optional `title`, `provider`, `mode` (default `chat`) |
+| `thread-create` | `thread`, `prompt`, optional `title`, `provider`, `mode` (default `chat`), `model` |
 | `thread-close` | `thread` |
 | `thread-reopen` | `thread` |
 | `thread-promote` | `thread`, `draft`, optional `objective`, `criteria`, `supervisor` |
@@ -264,7 +328,7 @@ Each argument file is one JSON object. These are the operation arguments.
 | `enable` | Optional `memory_root` |
 | `principal-set` | `name` (Principal only) |
 | `role-add` | `role`, `tier`, `instructions` |
-| `agent-add` | `agent`, `role`, optional `parent`, `provider` (`codex`, `muse`, or `claude-code`), `mode` (`tui` or `chat`; `muse` only supports `tui`) |
+| `agent-add` | `agent`, `role`, optional `parent`, `provider` (`codex`, `muse`, or `claude-code`), `mode` (`tui` or `chat`; `muse` only supports `tui`), `model` |
 | `agent-control` | `agent`, `action` (`pause`, `resume`, `cancel`) |
 | `mission-create` | `mission`, `chief`, `objective`, `criteria` |
 | `draft-create` | `draft`, `objective`, optional `criteria`, `plan`, `chief` |
@@ -306,8 +370,8 @@ commands), Muse loads them from a managed hooks file, and Claude Code installs
 them into the worktree `.claude/settings.local.json` for both Terminal UI and
 Chat (SDK sessions execute settings hooks). User hook settings remain untouched.
 An explicit recipient acknowledgement records handled or durably delegated mail.
-Reading an inbox records delivery. A Stop hook continues a turn while mail or
-tracked datashard edits remain pending. The daemon also wakes idle sessions from
+Reading an inbox records delivery. A Stop hook continues a turn while mail remains
+pending; it never holds a turn for memory. The daemon also wakes idle sessions from
 durable state, covering mail that arrives after Stop or during daemon downtime.
 Paused and unavailable agents retain their pending mail. Failed launches retry
 with backoff and pause after three attempts, with the error shown in the GUI.
@@ -317,6 +381,23 @@ acknowledge by message ID. A handled receipt and task acceptance are separate
 records. Use `ao team export` for all communication and audit events.
 
 ## llmwiki and datashard
+
+Datashard follows one rule for every tier: agents are bootstrapped from it, may
+write, commit, and push it freely, and nothing enforces either. The
+orchestrator only backfills gaps.
+
+- **Bootstrap.** Every agent starts with the project's datashard context (below).
+- **Write and push freely.** Agents commit and push their own edits with
+  `memory-commit` and `push: true`, or with git in the datashard checkout. The
+  team protocol grants this as standing authorization. No hook blocks a turn on
+  uncommitted memory.
+- **Backfill.** When work is signed off, the orchestration runtime commits and
+  pushes any tracked memory edits the agent left behind: an accepted task
+  backfills its worker, an approved mission backfills its supervisor, and a
+  closed thread backfills the thread. The event log records `memory.backfilled`
+  or `memory.backfill-failed`; a failed backfill or push never blocks the
+  sign-off. Returned work is not backfilled. Edits made outside the team bridge
+  (plain git) are not tracked, so the agent commits those itself.
 
 Every managed agent receives its role, the team protocol, and its selected
 project's memory policy in the system prompt. Every agent also starts with
@@ -343,7 +424,7 @@ repository identity and initial policy review to its owner.
 | `memory-write` | `record`, optional `memory_id`, `expected_revision` |
 | `memory-capture` | `relative_path`, `origin`, `title` |
 | `memory-lint` | None |
-| `memory-commit` | `message`, optional boolean `push` |
+| `memory-commit` | `message`, optional boolean `push` (any agent may push) |
 | `memory-recover` | None |
 
 Worker memory operations create or verify the worktree binding against the
@@ -357,7 +438,7 @@ path-limited commit behavior to preserve unrelated staged edits. Intervening or
 preexisting edits require reconciliation. After an interruption, `memory-recover`
 reconstructs attributable operations. If attribution is incomplete, review the
 memory diff, commit the operation's changes manually, then retry recovery.
-Read-only turns need no commit. Push knowledge only when separately authorized.
+Read-only turns need no commit. Any agent may push.
 
 ## Context updates for running agents
 
