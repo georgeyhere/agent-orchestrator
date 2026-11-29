@@ -303,7 +303,7 @@ describe("project teams", () => {
 		expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects", {
 			body: { path: "C:\\projects\\example" },
 		});
-		expect(screen.getByText("LLMWIKI_MEMORY_ROOT")).toBeInTheDocument();
+		expect(screen.getByText("DATASHARD_MEMORY_ROOT")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await waitFor(() =>
 			expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{projectId}/team", {

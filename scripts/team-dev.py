@@ -77,7 +77,7 @@ def main():
         return
     check_ports([arguments.port, arguments.gui_port])
     if sys.version_info < (3, 11):
-        raise RuntimeError("Use Python 3.11+ for the team runtime and llmwiki")
+        raise RuntimeError("Use Python 3.11+ for the team runtime and Datashard")
     repository = Path(__file__).resolve().parents[1]
     environment = dict(os.environ)
     tools = repository / ".cache" / "toolchains"
@@ -102,11 +102,14 @@ def main():
                         "AO_PORT": str(arguments.port), "AO_TEAM_PYTHON": sys.executable,
                         "AO_ALLOWED_ORIGINS": f"http://127.0.0.1:{arguments.gui_port}",
                         "VITE_NO_ELECTRON": "1", "VITE_AO_API_BASE_URL": f"http://127.0.0.1:{arguments.port}"})
-    source = repository.parent / "llmwiki" / "src"
-    if source.is_dir() and not environment.get("AO_LLMWIKI_SOURCE"):
-        environment["AO_LLMWIKI_SOURCE"] = str(source)
+    # Prefer the llms checkout's datashard/src; llmwiki/src is the pre-rename layout.
+    if not environment.get("AO_DATASHARD_SOURCE") and not environment.get("AO_LLMWIKI_SOURCE"):
+        for source in (repository.parent / "datashard" / "src", repository.parent / "llmwiki" / "src"):
+            if source.is_dir():
+                environment["AO_DATASHARD_SOURCE"] = str(source)
+                break
     if arguments.memory_root:
-        environment["LLMWIKI_MEMORY_ROOT"] = str(arguments.memory_root.expanduser().resolve())
+        environment["DATASHARD_MEMORY_ROOT"] = str(arguments.memory_root.expanduser().resolve())
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     children = []
     daemon = None

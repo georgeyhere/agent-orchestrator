@@ -1,4 +1,4 @@
-"""Team workflow regressions using the real llmwiki engine and isolated Git stores."""
+"""Team workflow regressions using the real Datashard engine and isolated Git stores."""
 import concurrent.futures
 import json
 import os
@@ -10,8 +10,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-if os.environ.get("AO_LLMWIKI_SOURCE"):
-    sys.path.insert(0, os.environ["AO_LLMWIKI_SOURCE"])
+_source = os.environ.get("AO_DATASHARD_SOURCE") or os.environ.get("AO_LLMWIKI_SOURCE")
+if _source:
+    sys.path.insert(0, _source)
 
 from aoteam.config import ContractError
 from aoteam.runtime import Team
@@ -56,16 +57,16 @@ class TeamTests(unittest.TestCase):
         memory = self.root / "environment-memory"
         request = self.request | {"project_id": "environment-project", "project_path": str(project),
                                   "state_path": str(self.root / "environment-state"), "operation": "enable", "arguments": {}}
-        with patch.dict(os.environ, {"LLMWIKI_MEMORY_ROOT": str(memory)}):
+        with patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": str(memory)}):
             team = Team(request)
             self.assertTrue(team.execute()["enabled"])
             self.assertEqual(team.wiki().memory_root, memory)
             with team.store.connect() as db:
                 self.assertIsNone(db.execute("SELECT value FROM settings WHERE key='memory_root'").fetchone())
-        self.assertNotIn("memory_root", json.loads((project / ".llmwiki.json").read_text()))
+        self.assertNotIn("memory_root", json.loads((project / ".datashard.json").read_text()))
 
     def test_explicit_memory_root_overrides_environment(self):
-        with patch.dict(os.environ, {"LLMWIKI_MEMORY_ROOT": str(self.root / "other-memory")}):
+        with patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": str(self.root / "other-memory")}):
             team = Team(self.request)
             self.assertEqual(team.wiki().memory_root, self.memory)
 
@@ -658,9 +659,9 @@ class TeamTests(unittest.TestCase):
         worktree.mkdir()
         policy = self.action("memory-policy", actor="worker", workspace=worktree)
         self.assertTrue(policy["project_id"].startswith("ao-"))
-        self.assertEqual(json.loads((worktree / ".llmwiki.json").read_text()), json.loads((self.project / ".llmwiki.json").read_text()))
-        self.assertNotIn("memory_root", json.loads((self.project / ".llmwiki.json").read_text()))
-        (worktree / ".llmwiki.json").write_text(json.dumps({"schema": 2, "project_id": "wrong"}))
+        self.assertEqual(json.loads((worktree / ".datashard.json").read_text()), json.loads((self.project / ".datashard.json").read_text()))
+        self.assertNotIn("memory_root", json.loads((self.project / ".datashard.json").read_text()))
+        (worktree / ".datashard.json").write_text(json.dumps({"schema": 2, "project_id": "wrong"}))
         with self.assertRaises(ContractError):
             self.action("memory-policy", actor="worker", workspace=worktree)
 
@@ -961,6 +962,22 @@ class TeamTests(unittest.TestCase):
         self.assertIn('"model": "claude-opus-5-5"', promoted[0]["payload"])
         text = Team(self.request | {"operation": "instructions", "arguments": {"agent": "explore-export"}}).execute()["text"]
         self.assertIn("promoted this thread into mission draft report-export", text)
+
+
+class DatashardMigrationTests(unittest.TestCase):
+    def test_binding_and_memory_root_prefer_datashard_names(self):
+        from aoteam.config import binding_path, configured_memory_root
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            self.assertEqual(binding_path(project), project / ".datashard.json")
+            (project / ".llmwiki.json").write_text("{}")
+            self.assertEqual(binding_path(project), project / ".llmwiki.json")
+            (project / ".datashard.json").write_text("{}")
+            self.assertEqual(binding_path(project), project / ".datashard.json")
+        with patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": "new", "LLMWIKI_MEMORY_ROOT": "old"}):
+            self.assertEqual(configured_memory_root(), "new")
+        with patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": "", "LLMWIKI_MEMORY_ROOT": "old"}):
+            self.assertEqual(configured_memory_root(), "old")
 
 if __name__ == "__main__":
     unittest.main()

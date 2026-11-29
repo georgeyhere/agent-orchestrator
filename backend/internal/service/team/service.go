@@ -366,7 +366,7 @@ type nativeAgent struct {
 	Prompt *string `json:"prompt"`
 }
 
-const teamLaunchPrompt = "Read your project team role, run `ao team inbox`, and handle assigned work. Follow llmwiki and datashard protocols."
+const teamLaunchPrompt = "Read your project team role, run `ao team inbox`, and handle assigned work. Follow datashard protocols."
 
 // spawnConfig is the native launch request for a queued team agent. A thread
 // starts with the Principal's own ask and is named by its title; other agents

@@ -146,10 +146,10 @@ func TestTeamSupervisionModesThroughDaemonAPI(t *testing.T) {
 	}
 	for _, probe := range []string{
 		"import sys; assert sys.version_info >= (3,11)",
-		"import os, sys; sys.path.insert(0, os.environ['AO_LLMWIKI_SOURCE']); import llmwiki",
+		"import os, sys; sys.path.insert(0, os.environ.get('AO_DATASHARD_SOURCE') or os.environ['AO_LLMWIKI_SOURCE']); import datashard",
 	} {
 		if err := exec.Command(python, "-c", probe).Run(); err != nil {
-			t.Skip("Python 3.11+ with llmwiki is required for team integration")
+			t.Skip("Python 3.11+ with datashard is required for team integration")
 		}
 	}
 	root := t.TempDir()
@@ -275,10 +275,10 @@ func TestTeamDispatchWakesIdleSessionsOnce(t *testing.T) {
 	}
 	for _, probe := range []string{
 		"import sys; assert sys.version_info >= (3,11)",
-		"import os, sys; sys.path.insert(0, os.environ['AO_LLMWIKI_SOURCE']); import llmwiki",
+		"import os, sys; sys.path.insert(0, os.environ.get('AO_DATASHARD_SOURCE') or os.environ['AO_LLMWIKI_SOURCE']); import datashard",
 	} {
 		if err := exec.Command(python, "-c", probe).Run(); err != nil {
-			t.Skip("Python 3.11+ with llmwiki is required for team integration")
+			t.Skip("Python 3.11+ with datashard is required for team integration")
 		}
 	}
 	root := t.TempDir()
@@ -351,10 +351,10 @@ func TestTeamHookFencesStaleLaunches(t *testing.T) {
 	}
 	for _, probe := range []string{
 		"import sys; assert sys.version_info >= (3,11)",
-		"import os, sys; sys.path.insert(0, os.environ['AO_LLMWIKI_SOURCE']); import llmwiki",
+		"import os, sys; sys.path.insert(0, os.environ.get('AO_DATASHARD_SOURCE') or os.environ['AO_LLMWIKI_SOURCE']); import datashard",
 	} {
 		if err := exec.Command(python, "-c", probe).Run(); err != nil {
-			t.Skip("Python 3.11+ with llmwiki is required for team integration")
+			t.Skip("Python 3.11+ with datashard is required for team integration")
 		}
 	}
 	root := t.TempDir()
@@ -484,10 +484,10 @@ func TestTeamStartupBroadcastNoticesRunningAgentsWithoutWaking(t *testing.T) {
 	}
 	for _, probe := range []string{
 		"import sys; assert sys.version_info >= (3,11)",
-		"import os, sys; sys.path.insert(0, os.environ['AO_LLMWIKI_SOURCE']); import llmwiki",
+		"import os, sys; sys.path.insert(0, os.environ.get('AO_DATASHARD_SOURCE') or os.environ['AO_LLMWIKI_SOURCE']); import datashard",
 	} {
 		if err := exec.Command(python, "-c", probe).Run(); err != nil {
-			t.Skip("Python 3.11+ with llmwiki is required for team integration")
+			t.Skip("Python 3.11+ with datashard is required for team integration")
 		}
 	}
 	root := t.TempDir()

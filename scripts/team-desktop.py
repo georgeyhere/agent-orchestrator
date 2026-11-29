@@ -38,11 +38,14 @@ def desktop_environment(state, memory_root=None, repository=REPOSITORY):
     # A browser-development override must not disable that desktop integration.
     for key in ("VITE_NO_ELECTRON", "VITE_AO_API_BASE_URL", "AO_ALLOWED_ORIGINS", "ELECTRON_RUN_AS_NODE"):
         environment.pop(key, None)
-    source = repository.parent / "llmwiki" / "src"
-    if source.is_dir() and not environment.get("AO_LLMWIKI_SOURCE"):
-        environment["AO_LLMWIKI_SOURCE"] = str(source)
+    # Prefer the llms checkout's datashard/src; llmwiki/src is the pre-rename layout.
+    if not environment.get("AO_DATASHARD_SOURCE") and not environment.get("AO_LLMWIKI_SOURCE"):
+        for source in (repository.parent / "datashard" / "src", repository.parent / "llmwiki" / "src"):
+            if source.is_dir():
+                environment["AO_DATASHARD_SOURCE"] = str(source)
+                break
     if memory_root:
-        environment["LLMWIKI_MEMORY_ROOT"] = str(memory_root.expanduser().resolve())
+        environment["DATASHARD_MEMORY_ROOT"] = str(memory_root.expanduser().resolve())
     return environment
 
 

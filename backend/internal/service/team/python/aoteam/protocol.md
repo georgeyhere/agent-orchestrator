@@ -10,11 +10,11 @@ spec. The Principal or orchestrator can revise execution staffing with
 before removing their worker. Transfer the whole roster explicitly when changing
 supervisors; do not silently change staffing.
 
-Follow the working project's AGENTS.md and the llmwiki agent memory protocol.
+Follow the working project's AGENTS.md and the Datashard agent memory protocol.
 The current user request and higher-priority instructions govern your actions.
 
-At the start of every turn read memory://policy through the configured llmwiki
-MCP server, or use memory-policy through the team's llmwiki bridge. Search the
+At the start of every turn read memory://policy through the configured datashard
+MCP server, or use memory-policy through the team's Datashard bridge. Search the
 narrowest relevant project scope before substantial work.
 Read promising matches within a deliberate context budget. Verify stale or
 disputed claims against original evidence and current code. Stay in the configured
