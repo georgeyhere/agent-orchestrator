@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { TeamAction, TeamState } from "./TeamView";
 import { HARNESSES, harnessLabel, providerLabel, terminalOnly } from "./TeamView";
+import { HarnessChip, HarnessMark } from "./teams/HarnessMark";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { NameField, TeamDialog } from "./TeamDialog";
@@ -155,11 +156,15 @@ export function TeamThreads({
 		return (
 			<article key={thread.id} aria-label={thread.title} className="py-3">
 				<div className="flex items-baseline justify-between gap-3">
-					<h3 className="truncate font-medium">{thread.title}</h3>
+					<h3 className="flex min-w-0 items-center gap-2 font-medium">
+						{agent && <HarnessMark provider={agent.provider} label={providerLabel(agent.provider)} />}
+						<span className="truncate">{thread.title}</span>
+					</h3>
 					<span className="shrink-0 text-xs text-muted-foreground">{state_}</span>
 				</div>
-				<p className="mt-1 text-sm text-muted-foreground">
-					{[agent ? harnessLabel(agent) : null, new Date(thread.updated_at).toLocaleString()].filter(Boolean).join(" · ")}
+				<p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
+					{agent && <HarnessChip provider={agent.provider} label={harnessLabel(agent)} />}
+					<span>{new Date(thread.updated_at).toLocaleString()}</span>
 				</p>
 				{agent?.launch_error && <p className="mt-1 text-sm text-destructive">{agent.launch_error}</p>}
 				<details className="mt-1 text-sm">
@@ -219,9 +224,11 @@ export function TeamThreads({
 					/>
 				</label>
 				<div className="flex flex-wrap items-center gap-2">
+					<span className="relative">
+					<HarnessMark provider={choice.provider} className="pointer-events-none absolute left-2 top-2" />
 					<select
 						aria-label="Thread provider"
-						className="h-8 rounded-md border bg-background px-2 text-sm"
+						className="h-8 rounded-md border bg-background px-2 pl-8 text-sm"
 						value={choice.provider}
 						onChange={(event) => {
 							const provider = event.target.value;
@@ -234,6 +241,7 @@ export function TeamThreads({
 							</option>
 						))}
 					</select>
+					</span>
 					<select
 						aria-label="Thread interface"
 						className="h-8 rounded-md border bg-background px-2 text-sm"

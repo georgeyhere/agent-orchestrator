@@ -3405,7 +3405,9 @@ describe("Sidebar", () => {
 		expect(dot("working chat")).toHaveAttribute("data-session-spinner");
 		expect(dot("input chat")).toHaveAttribute("data-session-marker", "attention");
 		expect(row("idle chat").closest("[data-session-row]")?.querySelector("[data-session-message-age]")).toBeInTheDocument();
-		expect(document.querySelector("[data-scratchpad-section] img")).toBeNull();
+		// The only images are each row's harness mark.
+		for (const image of document.querySelectorAll("[data-scratchpad-section] img")) expect(image.closest("[data-harness]")).not.toBeNull();
+		expect(row("idle chat").querySelector("[data-harness]")).toBeInTheDocument();
 	});
 
 	it("keeps AO's pending review quiet on the session and its project folder", async () => {

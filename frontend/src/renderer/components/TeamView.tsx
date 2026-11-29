@@ -16,6 +16,7 @@ import { ChevronDown } from "@/components/app-icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./ui/sheet";
 import { uniqueId } from "../lib/team-ids";
+import { HarnessChip, HarnessMark } from "./teams/HarnessMark";
 
 type Role = { id: string; tier: string; instructions: string };
 export type Agent = {
@@ -558,10 +559,14 @@ export function TeamView() {
 								<label key={field.name} className="block text-sm">
 									{field.label}
 									{field.options ? (
+										<span className="relative mt-1 block">
+										{field.name === "provider" && editor === "agent-add" && (
+											<HarnessMark provider={provider} className="pointer-events-none absolute left-2 top-2" />
+										)}
 										<select
 											name={field.name}
 											required
-											className="mt-1 block h-8 w-full rounded-md border bg-background px-2"
+											className={`block h-8 w-full rounded-md border bg-background px-2${field.name === "provider" && editor === "agent-add" ? " pl-8" : ""}`}
 											key={field.name === "mode" ? provider + roleTier : field.name === "worker" ? selectedTaskMission?.id : field.name}
 											value={
 												editor === "task-assign" && field.name === "mission" ? selectedTaskMission?.id : editor === "agent-add"
@@ -586,6 +591,7 @@ export function TeamView() {
 												</option>
 											))}
 										</select>
+										</span>
 									) : field.multiline ? (
 										<textarea
 											name={field.name}
@@ -719,15 +725,18 @@ export function TeamView() {
 									{state.agents.map((agent) => (
 										<article key={agent.id} aria-label={agent.id} className="py-3">
 											<div className="flex items-baseline justify-between gap-3">
-												<h2 className="font-medium">{agent.id}</h2>
+												<h2 className="flex min-w-0 items-center gap-2 font-medium">
+													<HarnessMark provider={agent.provider} label={providerLabel(agent.provider)} />
+													<span className="truncate">{agent.id}</span>
+												</h2>
 												<span className="text-xs text-muted-foreground">
 													{agent.enabled ? (agent.session_id ? "Running" : "Starting") : "Paused"}
 												</span>
 											</div>
-											<p className="mt-1 text-sm text-muted-foreground">
-												{[agent.role === agent.tier ? tierLabel(agent.tier) : `${agent.role} (${tierLabel(agent.tier)})`, harnessLabel(agent), agent.parent ? `Reports to ${agent.parent}` : null]
-													.filter(Boolean)
-													.join(" · ")}
+											<p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
+												<span>{agent.role === agent.tier ? tierLabel(agent.tier) : `${agent.role} (${tierLabel(agent.tier)})`}</span>
+												<HarnessChip provider={agent.provider} label={harnessLabel(agent)} />
+												{agent.parent && <span>Reports to {agent.parent}</span>}
 											</p>
 											{state.tasks
 												.filter((task) => task.worker === agent.id && task.status !== "accepted")

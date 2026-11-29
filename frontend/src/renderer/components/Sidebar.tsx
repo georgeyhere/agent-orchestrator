@@ -141,6 +141,7 @@ import { menuFocusReturnTarget } from "./ui/menu-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
+import { HarnessMark } from "./teams/HarnessMark";
 import { ProjectIcon } from "./ProjectIcon";
 import { OrchestratorIcon } from "./icons";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
@@ -3105,6 +3106,7 @@ const SessionRow = memo(function SessionRow({
 								>
 									{session.title}
 								</span>
+								{session.provider ? <HarnessMark provider={session.provider} className="size-3.5" /> : null}
 								{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs"><span className="truncate">{hostLabel}</span></Badge> : null}
 								{cloud ? <CloudMark /> : null}
 							</span>
