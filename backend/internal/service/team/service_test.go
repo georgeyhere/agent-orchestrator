@@ -472,3 +472,22 @@ func TestTeamSpawnConfigStartsThreadsWithTheirAsk(t *testing.T) {
 		t.Fatalf("orchestrator launch = %+v", orchestrator)
 	}
 }
+
+// TestTeamSpawnConfigCarriesThePrincipalsModelChoice proves an agent's chosen
+// model reaches the native launch, and an empty choice keeps the harness default.
+func TestTeamSpawnConfigCarriesThePrincipalsModelChoice(t *testing.T) {
+	model := " claude-opus-5-5 "
+	chosen := spawnConfig("project", nativeAgent{ID: "worker", Tier: "worker", Provider: "claude-code", RequestID: "team-y", Mode: "chat", Model: &model})
+	if chosen.Harness != domain.AgentHarness("claude-code") || chosen.RequestedMode != "chat" || chosen.AgentConfig.Model != "claude-opus-5-5" {
+		t.Fatalf("chosen launch = %+v", chosen)
+	}
+	if chosen.AgentConfigResolved {
+		t.Fatal("a model choice must merge with project defaults, not replace them")
+	}
+	empty := ""
+	for _, agent := range []nativeAgent{{ID: "a", Tier: "worker", Provider: "codex"}, {ID: "b", Tier: "worker", Provider: "codex", Model: &empty}} {
+		if got := spawnConfig("project", agent).AgentConfig.Model; got != "" {
+			t.Fatalf("default launch model = %q", got)
+		}
+	}
+}

@@ -348,10 +348,13 @@ func (s *Service) hookLaunchAllowed(session domain.SessionID, record domain.Sess
 }
 
 type nativeAgent struct {
-	ID         string             `json:"id"`
-	Tier       string             `json:"tier"`
-	Parent     string             `json:"parent"`
-	Provider   string             `json:"provider"`
+	ID       string `json:"id"`
+	Tier     string `json:"tier"`
+	Parent   string `json:"parent"`
+	Provider string `json:"provider"`
+	// Model is the Principal's optional model choice for this agent. Empty
+	// keeps the harness's default model.
+	Model      *string            `json:"model"`
 	RequestID  string             `json:"request_id"`
 	SessionID  *string            `json:"session_id"`
 	Mode       domain.SessionMode `json:"mode"`
@@ -383,12 +386,16 @@ func spawnConfig(project domain.ProjectID, agent nativeAgent) ports.SpawnConfig 
 		}
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(agent.RequestID)))
+	var config ports.AgentConfig
+	if agent.Model != nil {
+		config.Model = strings.TrimSpace(*agent.Model)
+	}
 	return ports.SpawnConfig{
 		ProjectID: project, Kind: kind, Harness: domain.AgentHarness(agent.Provider),
 		ClientRequestID: requestID, ClientRequestHash: hash, RequestedMode: agent.Mode,
 		DisplayName: displayName, DisplayNameExplicit: true,
-		Prompt: prompt,
-		Async:  true,
+		Prompt: prompt, AgentConfig: config,
+		Async: true,
 	}
 }
 

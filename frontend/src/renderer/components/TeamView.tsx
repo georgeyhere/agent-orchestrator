@@ -24,6 +24,9 @@ export type Agent = {
 	role: string;
 	parent: string | null;
 	provider: string;
+	/** The Principal's model choice; null keeps the harness default. */
+	model?: string | null;
+	mode?: string;
 	enabled: number;
 	session_id: string | null;
 	launch_error: string | null;
@@ -89,6 +92,8 @@ export type MissionDraft = {
 	status: string;
 	revision: number;
 	mission: string | null;
+	/** The thread this draft was promoted from, if any. */
+	thread?: string | null;
 };
 export type TeamAction = (operation: string, arguments_: Record<string, unknown>, sessionId?: string) => Promise<boolean>;
 type Editor = "agent-add" | "role-add" | "mission-create" | "task-assign" | "send" | "enable";
@@ -105,8 +110,13 @@ type Field = {
 const optionValue = (option: Option) => (typeof option === "string" ? option : option.value);
 const optionLabel = (option: Option) => (typeof option === "string" ? option : option.label);
 
+/** The harnesses the Principal can choose for a team agent or thread. Muse is terminal only. */
+export const HARNESSES = ["claude-code", "codex", "muse"] as const;
 export const providerLabel = (provider: string) =>
 	provider === "muse" ? "Muse" : provider === "claude-code" ? "Claude Code" : "Codex";
+/** "Claude Code" or "Claude Code · claude-opus-5-5" when a model was chosen. */
+export const harnessLabel = (agent: { provider: string; model?: string | null }) =>
+	agent.model ? `${providerLabel(agent.provider)} · ${agent.model}` : providerLabel(agent.provider);
 const tierLabel = (tier: string) => tier.charAt(0).toUpperCase() + tier.slice(1);
 const modeOption = (mode: string) => ({ value: mode, label: mode === "tui" ? "Terminal" : "Chat" });
 
@@ -255,8 +265,9 @@ export function TeamView() {
 			{
 				name: "provider",
 				label: "Provider",
-				options: ["codex", "muse", "claude-code"].map((value) => ({ value, label: providerLabel(value) })),
+				options: HARNESSES.map((value) => ({ value, label: providerLabel(value) })),
 			},
+			{ name: "model", label: "Model (optional, blank uses the provider default)", optional: true },
 			{
 				name: "role",
 				label: "Role",
@@ -365,6 +376,7 @@ export function TeamView() {
 		if (editor === "mission-create") arguments_.workers = new FormData(event.currentTarget).getAll("workers");
 		if (editor === "agent-add") {
 			if (!arguments_.parent) arguments_.parent = null;
+			if (typeof arguments_.model !== "string" || !arguments_.model.trim()) delete arguments_.model;
 		}
 		if (editor === "send") arguments_.key = crypto.randomUUID();
 		if (editor === "enable" && !arguments_.memory_root) delete arguments_.memory_root;
@@ -711,7 +723,7 @@ export function TeamView() {
 												</span>
 											</div>
 											<p className="mt-1 text-sm text-muted-foreground">
-												{[agent.role === agent.tier ? tierLabel(agent.tier) : `${agent.role} (${tierLabel(agent.tier)})`, providerLabel(agent.provider), agent.parent ? `Reports to ${agent.parent}` : null]
+												{[agent.role === agent.tier ? tierLabel(agent.tier) : `${agent.role} (${tierLabel(agent.tier)})`, harnessLabel(agent), agent.parent ? `Reports to ${agent.parent}` : null]
 													.filter(Boolean)
 													.join(" · ")}
 											</p>
