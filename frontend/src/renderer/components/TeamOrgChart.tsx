@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
-import type { Agent, Mission, TeamAction, TeamState } from "./TeamView";
+import { providerLabel, type Agent, type Mission, type TeamAction, type TeamState } from "./TeamView";
+import { HarnessMark } from "./teams/HarnessMark";
 import { Button } from "./ui/button";
 import { TeamDialog } from "./TeamDialog";
 
@@ -128,7 +129,10 @@ export function TeamOrgChart({
 				{roots.map((root) => (
 					<article key={root.id} aria-label={`${root.tier} ${root.id}`} className="rounded-lg border p-5">
 						<p className="text-xs text-muted-foreground">Project {root.tier}</p>
-						<h2 className="mt-1 font-medium">{root.id}</h2>
+						<h2 className="mt-1 flex items-center gap-2 font-medium">
+							<HarnessMark provider={root.provider} label={providerLabel(root.provider)} />
+							{root.id}
+						</h2>
 						<p className="mt-1 text-sm">Role {root.role}</p>
 						{session(root)}
 						{root.tier === "planner" && (
@@ -175,7 +179,8 @@ export function TeamOrgChart({
 									.filter((agent) => agent.tier === "worker" && agent.parent === root.id)
 									.map((agent) => (
 										<div key={agent.id} className="mb-2 border-l-2 pl-3">
-											<p className="text-sm font-medium">
+											<p className="flex items-center gap-1.5 text-sm font-medium">
+												<HarnessMark provider={agent.provider} label={providerLabel(agent.provider)} className="size-3.5" />
 												{agent.id} / {agent.role}
 											</p>
 											{session(agent)}
@@ -204,7 +209,10 @@ export function TeamOrgChart({
 				{chiefs.map((chief) => (
 					<article key={chief.id} aria-label={`Chief ${chief.id}`} className="rounded-lg border p-5">
 						<p className="text-xs text-muted-foreground">Reports to {chief.parent}</p>
-						<h2 className="mt-1 font-medium">Chief {chief.id}</h2>
+						<h2 className="mt-1 flex items-center gap-2 font-medium">
+							<HarnessMark provider={chief.provider} label={providerLabel(chief.provider)} />
+							Chief {chief.id}
+						</h2>
 						<p className="mt-1 text-sm">Role {chief.role}</p>
 						{session(chief)}
 						<h3 className="mb-2 mt-4 text-sm font-medium">Missions</h3>
@@ -243,7 +251,8 @@ export function TeamOrgChart({
 							.filter((agent) => agent.tier === "worker" && agent.parent === chief.id)
 							.map((agent) => (
 								<div key={agent.id} className="mb-2 border-l-2 pl-3">
-									<p className="text-sm font-medium">
+									<p className="flex items-center gap-1.5 text-sm font-medium">
+										<HarnessMark provider={agent.provider} label={providerLabel(agent.provider)} className="size-3.5" />
 										{agent.id} / {agent.role}
 									</p>
 									{session(agent)}

@@ -21,7 +21,7 @@ const AGENT_HUES: Record<AgentId, number | null> = {
 	devin: 195,
 	cline: null,
 	kimi: null,
-	muse: 320,
+	muse: 190,
 	kiro: 315,
 	kilocode: 95,
 	vibe: 55,

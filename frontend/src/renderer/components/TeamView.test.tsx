@@ -351,7 +351,10 @@ describe("project teams", () => {
 		mount();
 		fireEvent.click(await screen.findByRole("tab", { name: "Agents" }));
 		const worker = screen.getByRole("article", { name: "worker-one" });
-		expect(within(worker).getByText("Worker · Codex · Reports to chief-one")).toBeInTheDocument();
+		expect(within(worker).getByText("Worker")).toBeInTheDocument();
+		expect(within(worker).getByText("Codex").closest("[data-harness]")).toHaveAttribute("data-harness", "codex");
+		expect(within(worker).getByText("Reports to chief-one")).toBeInTheDocument();
+		expect(within(worker).getByRole("img", { name: "Codex" })).toHaveAttribute("data-harness", "codex");
 		expect(within(worker).getByText("Task verify-export · export · review")).toBeInTheDocument();
 		expect(screen.queryByText(/Revision/)).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Open session" })).toHaveAttribute(
@@ -1038,7 +1041,18 @@ describe("threads", () => {
 		state.agents[state.agents.length - 1].model = "claude-opus-5-5";
 		serve(state);
 		mount();
-		expect(await screen.findByText(/Claude Code · claude-opus-5-5/)).toBeInTheDocument();
+		const label = await screen.findByText(/Claude Code · claude-opus-5-5/);
+		expect(label.closest("[data-harness]")).toHaveAttribute("data-harness", "claude-code");
+	});
+
+	it("shows the chosen harness's mark beside the thread provider picker", async () => {
+		localStorage.clear();
+		serve(structuredClone(initial));
+		mount();
+		const picker = await screen.findByLabelText("Thread provider");
+		expect(picker.parentElement?.querySelector("[data-harness]")).toHaveAttribute("data-harness", "claude-code");
+		fireEvent.change(picker, { target: { value: "muse" } });
+		expect(picker.parentElement?.querySelector("[data-harness]")).toHaveAttribute("data-harness", "muse");
 	});
 
 	it("enables the team before the first thread of an unconfigured project", async () => {
