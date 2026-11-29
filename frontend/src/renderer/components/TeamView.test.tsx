@@ -219,6 +219,25 @@ describe("project teams", () => {
 			}),
 		);
 	});
+	it("spawns Gemini CLI workers on a chosen model through the terminal interface", async () => {
+		mount();
+		fireEvent.click(await screen.findByRole("button", { name: "Spawn agent" }));
+		fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "gemini" } });
+		expect(screen.getByLabelText("Interface")).toHaveValue("tui");
+		expect(within(screen.getByLabelText("Interface")).queryByRole("option", { name: "Chat" })).not.toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "gemini-worker" } });
+		fireEvent.change(screen.getByLabelText(/^Model/), { target: { value: "gemini-3-pro" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() =>
+			expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{projectId}/team", {
+				params: { path: { projectId: "project" } },
+				body: {
+					operation: "agent-add",
+					arguments: { agent: "gemini-worker", role: "worker", parent: "chief-one", provider: "gemini", mode: "tui", model: "gemini-3-pro" },
+				},
+			}),
+		);
+	});
 	it("spawns Claude Code workers through either interface", async () => {
 		mount();
 		fireEvent.click(await screen.findByRole("button", { name: "Spawn agent" }));
@@ -997,6 +1016,20 @@ describe("threads", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Start thread" }));
 		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-create", {
 			thread: "explore-export", prompt: "Explore export", title: "Explore export", provider: "claude-code", mode: "chat", model: "claude-opus-5-5",
+		})));
+	});
+
+	it("starts a Gemini CLI thread in the terminal", async () => {
+		localStorage.clear(); // An earlier test remembers its model choice.
+		serve(structuredClone(initial));
+		mount();
+		fireEvent.change(await screen.findByLabelText("Thread ask"), { target: { value: "Explore export" } });
+		fireEvent.change(screen.getByLabelText("Thread provider"), { target: { value: "gemini" } });
+		expect(screen.getByLabelText("Thread interface")).toHaveValue("tui");
+		expect(screen.getByLabelText("Thread interface")).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Start thread" }));
+		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-create", {
+			thread: "explore-export", prompt: "Explore export", title: "Explore export", provider: "gemini", mode: "tui",
 		})));
 	});
 

@@ -14,7 +14,8 @@ class ContractError(ValueError):
 
 # The harnesses the Principal can choose for any team agent or thread, and the
 # interfaces each one supports. This is the single list; nothing else repeats it.
-HARNESSES = {"claude-code": ("tui", "chat"), "codex": ("tui", "chat"), "muse": ("tui",)}
+HARNESSES = {"claude-code": ("tui", "chat"), "codex": ("tui", "chat"), "gemini": ("tui",), "muse": ("tui",)}
+HARNESS_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "muse": "Muse"}
 
 
 def agent_choice(provider, mode, model=None):
@@ -24,11 +25,11 @@ def agent_choice(provider, mode, model=None):
     keeps the harness's own default.
     """
     if provider not in HARNESSES:
-        raise ContractError("Agent provider must be codex, muse or claude-code")
+        raise ContractError("Agent provider must be one of " + ", ".join(sorted(HARNESSES)))
     if mode not in {"tui", "chat"}:
         raise ContractError("Agent interface must be tui or chat")
     if mode not in HARNESSES[provider]:
-        raise ContractError("Muse team agents use the terminal interface (tui)")
+        raise ContractError(f"{HARNESS_NAMES[provider]} team agents use the terminal interface (tui)")
     if model is None or (isinstance(model, str) and not model.strip()):
         return None
     if not isinstance(model, str) or len(model.strip()) > 200 or re.search(r"\s", model.strip()):

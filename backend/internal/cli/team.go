@@ -75,7 +75,8 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 		// provider generation: the supervised terminal launch id for TUI,
 		// the chat host boot id for Chat. Callbacks that predate it send ""
 		// and stay accepted for backward compatibility.
-		body := map[string]string{"event": args[0]}
+		event, native := teamHookEvent(args[0])
+		body := map[string]string{"event": event}
 		if launchID := validLaunchID(os.Getenv("AO_RUNTIME_LAUNCH_ID")); launchID != "" {
 			body["launchId"] = launchID
 		}
@@ -85,10 +86,64 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 		if err := c.postJSON(cmd.Context(), "sessions/"+url.PathEscape(session)+"/team-hook", body, &response); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(c.deps.Out, string(response.Result))
+		result := response.Result
+		if native != event {
+			result = nativeTeamHookResult(result, native)
+		}
+		_, err := fmt.Fprintln(c.deps.Out, string(result))
 		return err
 	}})
 	return root
+}
+
+// geminiTeamHookEvents maps Gemini CLI's hook events onto the team boundaries
+// the daemon accepts. SessionStart shares its name and output shape.
+var geminiTeamHookEvents = map[string]string{
+	"BeforeAgent": "UserPromptSubmit",
+	"AfterTool":   "PostToolUse",
+	"AfterAgent":  "Stop",
+}
+
+// teamHookEvent returns the daemon's team event for a native hook event, and
+// the native name to answer under.
+func teamHookEvent(native string) (string, string) {
+	if event, ok := geminiTeamHookEvents[native]; ok {
+		return event, native
+	}
+	return native, native
+}
+
+// nativeTeamHookResult renames hookSpecificOutput.hookEventName to the
+// harness's own event. Gemini reads additionalContext under the same keys and
+// treats a "block" decision on AfterAgent as a retry with the reason as the
+// next prompt, so nothing else changes. A result that is not that shape
+// passes through untouched.
+func nativeTeamHookResult(result json.RawMessage, native string) json.RawMessage {
+	var output map[string]json.RawMessage
+	if json.Unmarshal(result, &output) != nil {
+		return result
+	}
+	raw, ok := output["hookSpecificOutput"]
+	if !ok {
+		return result
+	}
+	var specific map[string]json.RawMessage
+	if json.Unmarshal(raw, &specific) != nil {
+		return result
+	}
+	name, err := json.Marshal(native)
+	if err != nil {
+		return result
+	}
+	specific["hookEventName"] = name
+	if output["hookSpecificOutput"], err = json.Marshal(specific); err != nil {
+		return result
+	}
+	encoded, err := json.Marshal(output)
+	if err != nil {
+		return result
+	}
+	return encoded
 }
 
 func (c *commandContext) teamAction(cmd *cobra.Command, projectID, operation string, arguments json.RawMessage) error {

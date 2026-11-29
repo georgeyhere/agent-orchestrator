@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { TeamAction, TeamState } from "./TeamView";
-import { HARNESSES, harnessLabel, providerLabel } from "./TeamView";
+import { HARNESSES, harnessLabel, providerLabel, terminalOnly } from "./TeamView";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { NameField, TeamDialog } from "./TeamDialog";
@@ -29,7 +29,7 @@ function rememberedChoice(projectId: string): Choice {
 		if (saved?.provider && HARNESSES.includes(saved.provider as (typeof HARNESSES)[number])) {
 			return {
 				provider: saved.provider,
-				mode: saved.provider === "muse" ? "tui" : saved.mode === "tui" ? "tui" : "chat",
+				mode: terminalOnly(saved.provider) ? "tui" : saved.mode === "tui" ? "tui" : "chat",
 				model: typeof saved.model === "string" ? saved.model : "",
 			};
 		}
@@ -225,7 +225,7 @@ export function TeamThreads({
 						value={choice.provider}
 						onChange={(event) => {
 							const provider = event.target.value;
-							setChoice({ ...choice, provider, mode: provider === "muse" ? "tui" : choice.mode });
+							setChoice({ ...choice, provider, mode: terminalOnly(provider) ? "tui" : choice.mode });
 						}}
 					>
 						{HARNESSES.map((provider) => (
@@ -238,7 +238,7 @@ export function TeamThreads({
 						aria-label="Thread interface"
 						className="h-8 rounded-md border bg-background px-2 text-sm"
 						value={choice.mode}
-						disabled={choice.provider === "muse"}
+						disabled={terminalOnly(choice.provider)}
 						onChange={(event) => setChoice({ ...choice, mode: event.target.value })}
 					>
 						<option value="chat">Chat</option>
