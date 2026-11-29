@@ -797,5 +797,20 @@ class TeamTests(unittest.TestCase):
             self.action("thread-close", {"thread": "explore-export"}, "explore-export")
 
 
+    def test_mission_agents_start_with_datashard_context_for_their_work(self):
+        self.action("memory-write", {"record": {"title": "Export filters", "summary": "Filters survive CSV export", "body": "Verified", "kind": "finding", "scope": "project/team", "status": "active", "sources": ["user:2026-11-29:George confirmed it"]}}, "worker")
+        self.action("memory-commit", {"message": "Record export filters"}, "worker")
+        instructions = lambda agent: Team(self.request | {"operation": "instructions", "arguments": {"agent": agent}}).execute()["text"]
+        self.assertIn("Project context from datashard", instructions("worker"))
+        self.assertIn("Memory index", instructions("worker"))
+        self.assertNotIn("Export filters (", instructions("worker"))
+        self.action("mission-create", {"mission": "csv-export", "chief": "chief", "objective": "Keep export filters", "criteria": "Tests pass", "workers": ["worker"]}, "orch")
+        for agent in ("orch", "chief", "worker"):
+            self.assertIn("Export filters (", instructions(agent))
+        start = self.action("hook", {"event": "SessionStart"}, "worker")["hookSpecificOutput"]["additionalContext"]
+        prompt = self.action("hook", {"event": "UserPromptSubmit"}, "worker")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Export filters (", start)
+        self.assertNotIn("Export filters (", prompt)
+
 if __name__ == "__main__":
     unittest.main()

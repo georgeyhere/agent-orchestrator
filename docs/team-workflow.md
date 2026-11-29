@@ -319,7 +319,11 @@ records. Use `ao team export` for all communication and audit events.
 ## llmwiki and datashard
 
 Every managed agent receives its role, the team protocol, and its selected
-project's memory policy in the system prompt. Restore and lifecycle hooks refresh
+project's memory policy in the system prompt. Every agent also starts with
+project context from datashard: the memory index plus llmwiki `memory-context`
+matches for the objectives of its open missions, tasks, and drafts (threads use
+their ask). Mission agents get it refreshed at each SessionStart, so it follows
+their current work; it is not repeated on every prompt. Restore and lifecycle hooks refresh
 those instructions. The Python bridge calls the existing llmwiki storage engine,
 preserving namespaces, provenance, revisions, lifecycle states, and evidence.
 

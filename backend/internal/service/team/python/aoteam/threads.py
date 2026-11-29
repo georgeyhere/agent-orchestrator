@@ -38,6 +38,8 @@ def bootstrap_context(team, prompt):
             parts.append("### Memory index\n" + index[:INDEX_LIMIT])
     except OSError:
         pass
+    if not prompt.strip():
+        return "\n\n".join(parts)
     try:
         context = wiki.context(query=prompt[:500], limit=5, max_chars=8000)
         pages = []
