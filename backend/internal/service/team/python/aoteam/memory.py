@@ -1,4 +1,4 @@
-"""Use llmwiki's canonical storage and commit only attributable memory edits."""
+"""Use Datashard's canonical storage and commit only attributable memory edits."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import uuid
 
-from .config import ContractError, text
+from .config import BINDING_FILES, ContractError, binding_path, text
 
 
 def git(root, *arguments, check=True):
@@ -53,7 +53,7 @@ def file_hash(path):
 
 
 def canonical_files(wiki, root):
-    return {path.relative_to(root).as_posix(): file_hash(path) for directory in ("wiki", "sources", "events") for path in wiki.path(directory).rglob("*") if path.is_file() and not any(part.startswith(".llmwiki-") for part in path.parts)}
+    return {path.relative_to(root).as_posix(): file_hash(path) for directory in ("wiki", "sources", "events") for path in wiki.path(directory).rglob("*") if path.is_file() and not any(part.startswith((".datashard-", ".llmwiki-")) for part in path.parts)}
 
 
 def track_operation(team, wiki, root, intent):
@@ -151,8 +151,10 @@ def execute(team, actor, operation, arguments):
     wiki = team.wiki()
     if workspace:
         workspace = Path(workspace).resolve()
-        source_binding = team.project / ".llmwiki.json"
-        target_binding = workspace / ".llmwiki.json"
+        source_binding = binding_path(team.project)
+        target_binding = binding_path(workspace)
+        if not any((workspace / name).exists() for name in BINDING_FILES):
+            target_binding = workspace / source_binding.name
         expected = json.loads(source_binding.read_text(encoding="utf-8"))
         if target_binding.exists():
             actual = json.loads(target_binding.read_text(encoding="utf-8"))

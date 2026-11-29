@@ -46,7 +46,7 @@ def bootstrap_context(team, prompt):
             title = page.get("metadata", {}).get("title") or page.get("id")
             pages.append(f"#### {title} ({page.get('id')})\n{page.get('body', '').strip()}")
         parts.append("### Memory matching the ask\n" + ("\n\n".join(pages) if pages else "No memory matched the ask."))
-    except Exception as error:  # llmwiki raises its own error types; report, never block.
+    except Exception as error:  # Datashard raises its own error types; report, never block.
         parts.append(f"Memory search was unavailable: {error}")
     result = "\n\n".join(parts)
     return result if len(result) <= BOOTSTRAP_LIMIT else result[:BOOTSTRAP_LIMIT] + "\n[Context truncated]"

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -36,23 +37,58 @@ def agent_choice(provider, mode, model=None):
     return model.strip()
 
 
+# Datashard was previously named llmwiki; legacy names are read when new ones are absent.
+MEMORY_ROOT_VARIABLES = ("DATASHARD_MEMORY_ROOT", "LLMWIKI_MEMORY_ROOT")
+SOURCE_VARIABLES = ("AO_DATASHARD_SOURCE", "AO_LLMWIKI_SOURCE")
+BINDING_FILES = (".datashard.json", ".llmwiki.json")
+
+
 def configured_memory_root():
     """Honor the inherited environment and fresh Windows user/system settings."""
-    value = os.environ.get("LLMWIKI_MEMORY_ROOT", "").strip()
-    if value:
-        return value
+    for name in MEMORY_ROOT_VARIABLES:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
     if os.name == "nt":
         import winreg
-        for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
-                          (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
-            try:
-                with winreg.OpenKey(hive, key) as handle:
-                    value, _ = winreg.QueryValueEx(handle, "LLMWIKI_MEMORY_ROOT")
-                if isinstance(value, str) and value.strip():
-                    return winreg.ExpandEnvironmentStrings(value).strip()
-            except OSError:
-                continue
+        for name in MEMORY_ROOT_VARIABLES:
+            for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                              (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+                try:
+                    with winreg.OpenKey(hive, key) as handle:
+                        value, _ = winreg.QueryValueEx(handle, name)
+                    if isinstance(value, str) and value.strip():
+                        return winreg.ExpandEnvironmentStrings(value).strip()
+                except OSError:
+                    continue
     return None
+
+
+def binding_path(project):
+    """Return the project's memory binding, preferring the Datashard name."""
+    project = Path(project)
+    for name in BINDING_FILES:
+        if (project / name).exists():
+            return project / name
+    return project / BINDING_FILES[0]
+
+
+def memory_store_class():
+    """Import Datashard's Store, falling back to the legacy llmwiki package."""
+    for name in SOURCE_VARIABLES:
+        source = os.environ.get(name, "").strip()
+        if source:
+            if source not in sys.path:
+                sys.path.insert(0, source)
+            break
+    try:
+        from datashard.core import Store
+    except ImportError:
+        try:
+            from llmwiki.core import Store
+        except ImportError as exc:
+            raise ContractError("Install datashard into AO_TEAM_PYTHON or set AO_DATASHARD_SOURCE to its src directory") from exc
+    return Store
 
 
 def identifier(value):

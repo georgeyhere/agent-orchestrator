@@ -8,7 +8,7 @@ import sqlite3
 import uuid
 
 from .authority import DEFAULT_PRINCIPAL_NAME, PRINCIPAL, RESERVED_IDS, RULES, authorize
-from .config import HARNESSES, ContractError, identifier, text
+from .config import HARNESSES, ContractError, binding_path, identifier, text
 
 
 def now():
@@ -107,7 +107,7 @@ class Store:
                 db.execute("UPDATE missions SET supervisor=chief WHERE supervisor IS NULL")
                 db.execute("UPDATE drafts SET supervisor=chief WHERE supervisor IS NULL")
             db.execute("INSERT OR REPLACE INTO settings VALUES ('schema','5')")
-            binding = config.project / ".llmwiki.json"
+            binding = binding_path(config.project)
             if binding.exists():
                 identity = json.loads(binding.read_text(encoding="utf-8"))
                 project_id = identity.get("project_id") or str(config.project)

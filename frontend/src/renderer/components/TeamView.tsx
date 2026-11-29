@@ -549,7 +549,7 @@ export function TeamView() {
 							{editor === "mission-create" && <MissionStaffingFields agents={state?.agents ?? []} />}
 							{editor === "enable" && (
 								<p className="text-sm text-muted-foreground">
-									Uses <code>LLMWIKI_MEMORY_ROOT</code> by default, or llmwiki's standard location when it is unset.
+									Uses <code>DATASHARD_MEMORY_ROOT</code> by default, or Datashard's standard location when it is unset.
 								</p>
 							)}
 							{fields[editor].map((field) => (

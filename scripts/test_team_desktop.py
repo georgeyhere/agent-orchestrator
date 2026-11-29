@@ -24,6 +24,7 @@ class DesktopTests(unittest.TestCase):
     def test_existing_team_state_and_native_bridge_are_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / "datashard" / "src").mkdir(parents=True)
             (root / "llmwiki" / "src").mkdir(parents=True)
             repository = root / "fork"
             state = root / "state"
@@ -32,7 +33,7 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(env["AO_DATA_DIR"], str(state / "data"))
             self.assertEqual(env["AO_RUN_FILE"], str(state / "running.json"))
             self.assertEqual(env["AO_TEAM_DESKTOP"], "1")
-            self.assertEqual(env["AO_LLMWIKI_SOURCE"], str(root / "llmwiki" / "src"))
+            self.assertEqual(env["AO_DATASHARD_SOURCE"], str(root / "datashard" / "src"))
             for key in ("VITE_NO_ELECTRON", "VITE_AO_API_BASE_URL", "AO_ALLOWED_ORIGINS", "ELECTRON_RUN_AS_NODE"):
                 self.assertNotIn(key, env)
 
