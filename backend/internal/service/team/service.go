@@ -207,6 +207,7 @@ var publicOperations = map[string]bool{
 	"mission-staff":     true,
 	"principal-set":     true,
 	"context-broadcast": true,
+	"thread-create":     true, "thread-close": true, "thread-reopen": true, "thread-promote": true,
 }
 
 func (s *Service) Execute(ctx context.Context, project domain.ProjectID, request Request) (json.RawMessage, error) {

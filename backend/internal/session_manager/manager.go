@@ -427,12 +427,13 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
-	teamInstructionsMu sync.RWMutex
-	teamInstructions   func(context.Context, domain.ProjectID, domain.SessionID) (string, error)
-	runtime            runtimeController
-	agents             ports.AgentResolver
-	workspace          ports.Workspace
-	store              Store
+	teamInstructionsMu    sync.RWMutex
+	teamInstructions      func(context.Context, domain.ProjectID, domain.SessionID) (string, error)
+	teamSessionCredential func(string) string
+	runtime               runtimeController
+	agents                ports.AgentResolver
+	workspace             ports.Workspace
+	store                 Store
 	// forkSeeds copies a fork source's files into the fork's worktree.
 	forkSeeds forkSeedApplier
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is

@@ -3,15 +3,18 @@ import { Link } from "@tanstack/react-router";
 import type { Agent, Mission, TeamAction, TeamState } from "./TeamView";
 import { Button } from "./ui/button";
 import { TeamDialog } from "./TeamDialog";
+import { sessionNavigateTarget } from "../lib/navigate-to-session";
 
 export function TeamOrgChart({
 	projectId,
+	hostId,
 	state,
 	busy,
 	error,
 	onAction,
 }: {
 	projectId: string;
+	hostId?: string;
 	state: TeamState;
 	busy: boolean;
 	error?: string;
@@ -44,8 +47,7 @@ export function TeamOrgChart({
 			agent.session_id && (
 				<Link
 					className="text-xs underline"
-					to="/projects/$projectId/sessions/$sessionId"
-					params={{ projectId, sessionId: agent.session_id }}
+					{...sessionNavigateTarget(projectId, agent.session_id, hostId)}
 				>
 					Open {agent.id}
 				</Link>
