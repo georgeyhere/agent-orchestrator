@@ -59,6 +59,7 @@ import { STANDALONE_WORKSPACE_ID, sessionIsActive, type WorkspaceSession } from 
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "./ChatComposer";
 import { useUiStore } from "../../stores/ui-store";
+import { ReplaceSessionButton } from "../ReplaceSessionDialog";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
@@ -115,6 +116,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	agentResuming,
 	controllerResumeError,
 	controllerResumeOpenElsewhere,
+	controllerResumeCanStopHost,
+	controllerResumeCanReplace,
 	newWorkDisabled,
 	arriving,
 	onConversationWorkChange,
@@ -182,6 +185,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	controllerResumeError?: string;
 	/** controllerResumeError says another app still holds this chat. */
 	controllerResumeOpenElsewhere?: boolean;
+	/** controllerResumeError says the old chat process runs but accepts no connections. */
+	controllerResumeCanStopHost?: boolean;
+	/** controllerResumeError is a failure no stop choice can fix: a new session in this worktree can help. */
+	controllerResumeCanReplace?: boolean;
 	/** An interface handoff fences new agent work while current-turn decisions remain available. */
 	newWorkDisabled?: boolean;
 	/** A switch from the terminal is under way and the conversation is not readable yet. */
@@ -861,6 +868,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
 				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}
+				resumeCanStopHost={commands.resumeError ? commands.resumeCanStopHost : controllerResumeCanStopHost}
+				onStopHostAndResume={() => {
+					void commands.stopHostAndResume().catch(() => {});
+				}}
+				replaceAction={
+					(commands.resumeError ? commands.resumeCanReplace : controllerResumeCanReplace)
+						? <ReplaceSessionButton session={session} hostId={hostId} />
+						: undefined
+				}
 				onOpenShell={onOpenShell}
 				openingShell={openingShell}
 				shellError={shellError}

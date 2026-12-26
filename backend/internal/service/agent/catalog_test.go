@@ -19,6 +19,7 @@ import (
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type fakeAgent struct {
@@ -1815,6 +1816,7 @@ func TestModelsDiscoversWithoutProjectContext(t *testing.T) {
 }
 
 func TestGlobalModelDiscoveryUsesAODirectoryWithoutProject(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	discoveryDir := filepath.Join(t.TempDir(), "model-discovery")
 	svc := NewWithDeps(Deps{ModelDiscoveryDir: discoveryDir})
 
@@ -1883,6 +1885,7 @@ func TestModelsUsesCapabilityAwareFallbackWhenDiscoveryCannotRun(t *testing.T) {
 		t.Run(tc.agent, func(t *testing.T) {
 			emptyHome := t.TempDir()
 			t.Setenv("HOME", emptyHome)
+			t.Setenv("USERPROFILE", emptyHome)
 			t.Setenv("XDG_CONFIG_HOME", emptyHome)
 			svc := NewWithAgents([]agentregistry.HarnessAgent{
 				harnessAgent(tc.agent, tc.agent, ports.ErrAgentBinaryNotFound),

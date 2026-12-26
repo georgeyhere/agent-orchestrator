@@ -528,6 +528,12 @@ export interface ChatWorkspaceProps {
 	resumeError?: string;
 	/** resumeError says another app still holds this chat. */
 	resumeOpenElsewhere?: boolean;
+	/** resumeError says the old chat process runs but accepts no connections. */
+	resumeCanStopHost?: boolean;
+	/** Stops that old chat process, then resumes. Offered only with resumeCanStopHost. */
+	onStopHostAndResume?: () => void | Promise<unknown>;
+	/** Starts a new session in this worktree. Offered when no resume or stop choice can help. */
+	replaceAction?: ReactNode;
 	onOpenShell?: () => void;
 	openingShell?: boolean;
 	shellError?: string;
@@ -883,6 +889,9 @@ function ChatWorkspaceContent({
 	resumingAgent,
 	resumeError,
 	resumeOpenElsewhere,
+	resumeCanStopHost,
+	onStopHostAndResume,
+	replaceAction,
 	onOpenShell,
 	openingShell,
 	shellError,
@@ -2240,6 +2249,9 @@ function ChatWorkspaceContent({
 							resuming={resumingAgent}
 							resumeError={resumeError}
 							resumeOpenElsewhere={resumeOpenElsewhere}
+							resumeCanStopHost={resumeCanStopHost}
+							onStopHostAndResume={newWorkDisabled ? undefined : onStopHostAndResume}
+							replaceAction={newWorkDisabled ? undefined : replaceAction}
 							harness={snapshot.harness}
 							onOpenShell={onOpenShell}
 							openingShell={openingShell}
@@ -3047,6 +3059,9 @@ function ControllerBanner({
 	resuming,
 	resumeError,
 	resumeOpenElsewhere,
+	resumeCanStopHost = false,
+	onStopHostAndResume,
+	replaceAction,
 	harness,
 	onOpenShell,
 	openingShell,
@@ -3069,6 +3084,10 @@ function ControllerBanner({
 	resuming?: boolean;
 	resumeError?: string;
 	resumeOpenElsewhere?: boolean;
+	/** resumeError says the old chat process runs but accepts no connections. */
+	resumeCanStopHost?: boolean;
+	onStopHostAndResume?: () => void | Promise<unknown>;
+	replaceAction?: ReactNode;
 	harness?: string;
 	onOpenShell?: () => void;
 	openingShell?: boolean;
@@ -3101,6 +3120,12 @@ function ControllerBanner({
 	const restarting = Boolean(reconnecting && controller.state === "stopped" && !waking);
 	const resumeClick = () => {
 		void Promise.resolve().then(() => onResume?.()).catch(() => {});
+	};
+	// Only a failed resume that found an old process without connections offers
+	// to stop it; the principal must choose it, because a turn can be lost.
+	const offerStopHost = resumeCanStopHost && Boolean(onStopHostAndResume) && Boolean(resumeError) && !terminated && !openElsewhere;
+	const stopHostClick = () => {
+		void Promise.resolve().then(() => onStopHostAndResume?.()).catch(() => {});
 	};
 
 	// The transition coordinator intentionally stops one controller before it
@@ -3183,7 +3208,24 @@ function ControllerBanner({
 								{resumeError ?? shellError}
 							</span>
 						) : null}
+						{offerStopHost ? (
+							<span className="text-xs leading-snug text-muted-foreground">
+								{t("chat.controller.stopHostWarning")}
+							</span>
+						) : null}
 						<div className="mt-1.5 flex flex-wrap gap-2">
+							{offerStopHost ? (
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									onClick={stopHostClick}
+									disabled={resuming}
+								>
+									{t("chat.controller.stopHostAndResume")}
+								</Button>
+							) : null}
+							{replaceAction && resumeError && !terminated && !openElsewhere ? replaceAction : null}
 							{onResume ? (
 								<Button
 									type="button"
@@ -3983,8 +4025,8 @@ export function Timeline({
 		if (draftPersistenceAvailable && readChatSessionDraft(draftScope).inlineEditDelivery) return;
 		setMessageEdit(undefined);
 	}, [draftPersistenceAvailable, draftScope, snapshot.activeBranchId, snapshot.sessionId]);
-	// Measured before paint, so a chat that opens too narrow never flashes the
-	// minimap; then on every resize (a narrow window, split view, either sidebar).
+	// Keep the minimap hidden until the browser lays out the chat. Then measure
+	// its clearance when the chat width changes.
 	useLayoutEffect(() => {
 		const setCrowded = (crowded: boolean) => {
 			minimapCrowdedRef.current = crowded;
@@ -4009,10 +4051,16 @@ export function Timeline({
 			const content = scrollContent.current;
 			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content));
 		};
-		setCrowded(crowdsText());
 		const node = scroller.current;
-		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") {
+			setCrowded(crowdsText());
+			return;
+		}
+		setCrowded(true);
+		let measuredWidth: number | undefined;
+		const observer = new ResizeObserver(([entry]) => {
+			if (measuredWidth === entry.contentRect.width) return;
+			measuredWidth = entry.contentRect.width;
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
 		});

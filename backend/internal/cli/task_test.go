@@ -44,6 +44,8 @@ func TestTaskAgentCommands(t *testing.T) {
 	}{
 		{"create test --priority P0 --hosts pc,server --after T-1,T-2 --parent T-3 --review bob", `{"action":"create","title":"test","priority":"P0","hosts":["pc","server"],"after":["T-1","T-2"],"parent":"T-3","review":"bob"}`},
 		{"edit T-1 --rev 1 --definition {\"type\":\"discovery\"} --ste-reviewed", `{"action":"edit","task":"T-1","revision":1,"definition":{"type":"discovery"},"ste_reviewed":true}`},
+		{"create test --assessment {\"judgement\":\"low\",\"risk\":\"high\",\"scope\":\"large\",\"reason\":\"x\"}", `{"action":"create","title":"test","assessment":{"judgement":"low","risk":"high","scope":"large","reason":"x"}}`},
+		{"edit T-1 --rev 2 --assessment {\"risk\":\"high\"}", `{"action":"edit","task":"T-1","revision":2,"assessment":{"risk":"high"}}`},
 		{"create plan --summary", `{"action":"create","title":"plan","summary":true}`},
 		{"batch [{\"key\":\"a\",\"title\":\"plan\"}]", `{"action":"batch","tasks":[{"key":"a","title":"plan"}]}`},
 		{"split T-7 [{\"key\":\"a\",\"title\":\"part\"}] --rev 2 --request-id split-1", `{"action":"split","task":"T-7","revision":2,"tasks":[{"key":"a","title":"part"}],"request_id":"split-1"}`},
@@ -63,6 +65,9 @@ func TestTaskAgentCommands(t *testing.T) {
 		{"claim T-1", `{"action":"claim","task":"T-1"}`},
 		{"release T-1 --rev 2 --reason blocked", `{"action":"release","task":"T-1","revision":2,"reason":"blocked"}`},
 		{"submit T-1 --rev 2 --result done --evidence ci/11", `{"action":"submit","task":"T-1","revision":2,"result":"done","evidence":"ci/11"}`},
+		{"submit T-1 --rev 2 --result done --pr https://github.com/o/r/pull/1", `{"action":"submit","task":"T-1","revision":2,"result":"done","pr":"https://github.com/o/r/pull/1"}`},
+		{"link-pr T-1 https://github.com/o/r/pull/1", `{"action":"link_pr","task":"T-1","url":"https://github.com/o/r/pull/1"}`},
+		{"unlink-pr T-1 https://github.com/o/r/pull/1", `{"action":"unlink_pr","task":"T-1","url":"https://github.com/o/r/pull/1"}`},
 		{"review T-1 --return --body retry --rev 3", `{"action":"review","task":"T-1","revision":3,"approve":false,"body":"retry"}`},
 		{"post T-1 --to bob --body test", `{"action":"post","task":"T-1","to":"bob","body":"test"}`},
 		{"reply M-1 --body yes", `{"action":"reply","message":"M-1","body":"yes"}`},
@@ -70,6 +75,7 @@ func TestTaskAgentCommands(t *testing.T) {
 		{"inbox --unread", `{"action":"inbox","unread":true}`},
 		{"ack M-1", `{"action":"ack","message":"M-1"}`},
 		{"role list", `{"action":"roles"}`},
+		{"guide", `{"action":"guide"}`},
 		{"role request codex-1 planner --reason plans --request-id r1", `{"action":"role_request","agent":"codex-1","role":"planner","reason":"plans","request_id":"r1"}`},
 		{"role set orchestrator --agent codex-1", `{"action":"role_set","role":"orchestrator","agent":"codex-1"}`},
 		{"role set planner --host pc --session ao-7", `{"action":"role_set","role":"planner","host":"pc","session":"ao-7"}`},
@@ -104,7 +110,7 @@ func TestTaskAgentCommands(t *testing.T) {
 func TestTaskRejectsInvalidArguments(t *testing.T) {
 	setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "agent-1")
-	for _, args := range []string{"task claim", "task submit T-1 --rev 1", "task deps add T-1", "task move T-1 --rev 0", "task review T-1 --rev 1 --return --approve --body no", "task edit T-1 --rev 1", "task claim T-1 --host fake", "team act queue", "task role request codex-1 planner", "task role request codex-1", "task role approve"} {
+	for _, args := range []string{"task claim", "task submit T-1 --rev 1", "task deps add T-1", "task move T-1 --rev 0", "task review T-1 --rev 1 --return --approve --body no", "task edit T-1 --rev 1", "task create x --assessment []", "task edit T-1 --rev 1 --assessment nope", "task claim T-1 --host fake", "team act queue", "task role request codex-1 planner", "task role request codex-1", "task role approve"} {
 		_, _, err := executeCLI(t, Deps{}, strings.Fields(args)...)
 		var misuse usageError
 		if !errors.As(err, &misuse) {

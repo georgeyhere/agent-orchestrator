@@ -109,6 +109,13 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				}
 				values["definition"] = definition
 			}
+			if raw, ok := values["assessment"].(string); ok {
+				var assessment map[string]any
+				if err := json.Unmarshal([]byte(raw), &assessment); err != nil || assessment == nil {
+					return usageError{fmt.Errorf("--assessment requires a JSON object")}
+				}
+				values["assessment"] = assessment
+			}
 			if action == "batch" || action == "split" {
 				raw := []byte(values["tasks"].(string))
 				if action == "split" && string(raw) == "-" {
@@ -125,7 +132,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				}
 				values["tasks"] = tasks
 			}
-			if action == "edit" && values["title"] == nil && values["priority"] == nil && values["hosts"] == nil && values["brief"] == nil && values["source"] == nil && values["acceptance"] == nil && values["definition"] == nil && values["review"] == nil {
+			if action == "edit" && values["title"] == nil && values["priority"] == nil && values["hosts"] == nil && values["brief"] == nil && values["source"] == nil && values["acceptance"] == nil && values["definition"] == nil && values["review"] == nil && values["assessment"] == nil {
 				return usageError{fmt.Errorf("specify a field to edit")}
 			}
 			if !sessionIDPattern.MatchString(strings.TrimSpace(os.Getenv("AO_SESSION_ID"))) {
@@ -170,20 +177,23 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 	root.AddCommand(deps, role,
 		command("batch JSON", "Create a plan atomically with @key references", "batch", []string{"tasks"}, "request-id"),
 		command("split TASK JSON", "Split an unclaimed task into subtasks with @key references", "split", []string{"task", "tasks"}, "rev", "request-id"),
-		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
-		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
+		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "assessment", "brief", "acceptance", "source", "request-id"),
+		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "assessment", "brief", "acceptance", "source", "request-id"),
 		command("move TASK", "Change a task's parent without changing readiness", "move", id, "rev", "parent", "request-id"),
 		command("list", "List tasks in priority order", "list", nil, "state", "owner", "reviewer", "archive"),
 		command("tree [TASK]", "Show all roots or one subtree", "tree", id, "limit", "offset", "depth", "include-archived"),
 		command("archive TASK", "Archive a closed task or group", "archive", id, "rev", "request-id"),
 		command("restore TASK", "Restore an archived task or group", "restore", id, "rev", "request-id"),
+		command("guide", "Show your queue identity, role, permissions and the task format of the running queue", "guide", nil),
 		command("show TASK", "Inspect a task and direct dependencies", "show", id),
 		command("why TASK", "Explain eligibility and blockers", "why", id),
 		command("ready", "List work this agent can start", "ready", nil, "owner"),
 		command("claim TASK", "Atomically claim a specific task", "claim", id, "request-id"),
 		command("next", "Select and claim the highest-priority eligible task", "next", nil, "request-id"),
 		command("release TASK", "Return owned work to the queue", "release", id, "rev", "reason", "request-id"),
-		command("submit TASK", "Record results and request review if configured", "submit", id, "rev", "result", "evidence", "request-id"),
+		command("submit TASK", "Record results and request review if configured", "submit", id, "rev", "result", "evidence", "pr", "request-id"),
+		command("link-pr TASK URL", "Link a pull request to a task", "link_pr", []string{"task", "url"}, "request-id"),
+		command("unlink-pr TASK URL", "Remove a pull request link", "unlink_pr", []string{"task", "url"}, "request-id"),
 		command("cancel TASK", "Cancel an open task (Principal only)", "cancel", id, "rev", "reason", "request-id"),
 		command("review TASK", "Approve a submission or return it with feedback", "review", id, "rev", "approve", "return", "body", "request-id"),
 		command("post TASK", "Start a task discussion", "post", id, "to", "body", "request-id"),
@@ -196,15 +206,17 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 }
 
 var taskRequired = map[string][]string{
-	"move": {"parent"}, "release": {"reason"}, "cancel": {"reason"}, "submit": {"result", "evidence"},
+	"move": {"parent"}, "release": {"reason"}, "cancel": {"reason"}, "submit": {"result"},
 	"review": {"body"}, "post": {"to", "body"}, "reply": {"body"}, "role_request": {"reason"},
 }
 
 var taskFlagHelp = map[string]string{
+	"pr":               "Pull request URL to link and include in the evidence",
 	"archive":          "Show active, archived or all tasks",
 	"include-archived": "Include archived tasks in the tree",
 	"limit":            "Page size per level (1..100)", "depth": "Levels to expand (1..20)", "offset": "First child index of the requested root",
 	"definition":   "Complete JSON object with type execution (objective, inputs, implementation, deliverables, verification) or discovery (question, background, optional hypothesis, method, expected_output)",
+	"assessment":   "JSON object with judgement, risk (low, medium or high), scope (small, medium or large), reason (one sentence), and optional skills and allowed_agents lists. On edit, the given keys replace the old keys",
 	"ste-reviewed": "Confirm clear, jargon-free language and ASD-STE100 review for agent-written tasks",
 	"brief":        "Group or legacy task details", "acceptance": "Completion criteria", "source": "Source link or message reference",
 	"priority": "P0 (highest) through P3 (default P2)", "hosts": "Comma-separated allowed host names or any",

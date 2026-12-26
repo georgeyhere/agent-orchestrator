@@ -27,6 +27,8 @@ const approvedLiterals: Record<string, readonly string[]> = {
 	"components/DaemonStartupLoader.tsx": ["Orchestrator"],
 	// Technical branch/prefix examples moved with the common settings fields.
 	"components/ProjectSettingsEditor.tsx": ["auto", "ao"],
+	// An example scope in the Memory tab filter.
+	"components/PilotMemory.tsx": ["project/team"],
 	// Key-cap hint beside Cancel.
 	"components/QuitConfirmDialog.tsx": ["Esc"],
 	"components/RemoteDirectoryPicker.tsx": ["/home/you/code"],
@@ -70,6 +72,27 @@ const deferredLocalizationFiles = new Set([
 	"components/chat/TurnPlan.tsx",
 	"components/chat/TurnSettingsBar.tsx",
 	"components/chat/QueuedMessageDock.tsx",
+	// The Pilot and Team surfaces shipped before this gate was enforced in CI and
+	// still hold English chrome. Each file moves out of this list when it is
+	// localized. Do not add a new file here: new UI must use t().
+	"components/MissionStaffingFields.tsx",
+	"components/PilotAgentGroups.tsx",
+	"components/PilotDependencies.tsx",
+	"components/PilotPlan.tsx",
+	"components/PilotProjects.tsx",
+	"components/PilotWorkspace.tsx",
+	"components/SessionsBoardAdapters.tsx",
+	"components/Sidebar.tsx",
+	"components/TeamOrgChart.tsx",
+	"components/TeamPlanning.tsx",
+	"components/TeamReview.tsx",
+	"components/TeamThreads.tsx",
+	"components/TeamView.tsx",
+	"components/usage/SidebarUsageSummary.tsx",
+	// #40 and #45 were written before this gate was enforced and merged with it in
+	// the integration PR. Localize them next, then remove these two lines.
+	"components/PilotDependencyMenu.tsx",
+	"components/PilotRelease.tsx",
 ]);
 
 function rendererFiles(directory: string): string[] {

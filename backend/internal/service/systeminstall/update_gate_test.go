@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 // harnessHeld probes the launch gate without waiting the way a launch does.
@@ -147,7 +148,7 @@ func updateWhileRunningService(t *testing.T, sessions []domain.SessionRecord) (*
 			return err
 		}
 		if len(argv) == 3 && argv[0] == "brew" && argv[1] == "--cellar" {
-			_, err := io.WriteString(out, "/opt/homebrew/Cellar/"+argv[2]+"\n")
+			_, err := io.WriteString(out, testenv.AbsPath("/opt/homebrew/Cellar/"+argv[2])+"\n")
 			return err
 		}
 		return baseCommands.Run(ctx, argv, out, stderr)
@@ -366,6 +367,7 @@ func TestAdvisoryUsesManagedUpdatePlan(t *testing.T) {
 }
 
 func TestLaunchDropsAdvisoryForBinaryReplacedOutsideAO(t *testing.T) {
+	testenv.RequireSymlink(t)
 	dir := t.TempDir()
 	versions := filepath.Join(dir, "versions")
 	if err := os.MkdirAll(versions, 0o755); err != nil {

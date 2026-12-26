@@ -56,14 +56,16 @@ type Request struct {
 }
 
 type Service struct {
-	linked   *linkedQueue
-	dataDir  string
-	projects Projects
-	sessions NativeSessions
-	log      *slog.Logger
-	once     sync.Once
-	runtime  string
-	err      error
+	linked *linkedQueue
+	// linkedState holds the queue roles that linked chats received.
+	linkedState linkedState
+	dataDir     string
+	projects    Projects
+	sessions    NativeSessions
+	log         *slog.Logger
+	once        sync.Once
+	runtime     string
+	err         error
 }
 
 func New(dataDir string, projects Projects, sessions NativeSessions, log *slog.Logger) *Service {
@@ -150,13 +152,17 @@ func (s *Service) call(ctx context.Context, project domain.ProjectID, session, o
 	}
 	input := map[string]any{"project_id": project, "project_path": resolved.Project.Path,
 		"state_path": state, "session_id": session, "operation": operation, "arguments": arguments}
-	if operation == "queue" {
+	if operation == "queue" || operation == "queue-pr-sync" {
 		// Placement comes from the execution daemon, never from a CLI flag.
 		host, err := os.Hostname()
 		if err != nil {
 			return nil, err
 		}
 		input["execution_host"] = host
+		if operation == "queue-pr-sync" {
+			input["operation"] = "queue"
+			input["queue_pr_sync"] = true
+		}
 	}
 	if session != "" {
 		record, err := s.sessions.GetRecord(ctx, domain.SessionID(session))
@@ -223,7 +229,7 @@ var publicOperations = map[string]bool{
 	"enable": true, "status": true, "export": true, "role-add": true, "agent-add": true,
 	"agent-control": true, "mission-create": true, "task-assign": true, "submit": true,
 	"review": true, "send": true, "ack": true, "inbox": true, "block": true, "unblock": true,
-	"memory-policy": true, "memory-search": true, "memory-read": true, "memory-context": true,
+	"memory-policy": true, "memory-search": true, "memory-browse": true, "memory-read": true, "memory-context": true,
 	"memory-related": true, "memory-write": true, "memory-capture": true, "memory-lint": true, "memory-commit": true,
 	"memory-recover": true,
 	"draft-create":   true, "draft-update": true, "draft-release": true,
@@ -313,7 +319,7 @@ func (s *Service) resolve(ctx context.Context, project domain.ProjectID, session
 // Instructions is invoked by AO's normal system-prompt builder, including restore.
 func (s *Service) Instructions(ctx context.Context, project domain.ProjectID, session domain.SessionID) (string, error) {
 	if s.linked != nil && s.linked.matches(project) && session != "" {
-		return linkedInstructions, nil
+		return s.linkedInstructions(ctx, project, session), nil
 	}
 	if !s.enabled(project) {
 		return "", nil
@@ -545,11 +551,14 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		broadcast := map[domain.ProjectID]bool{}
-		for {
+		for tick := 0; ; tick++ {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if tick%5 == 0 {
+					s.syncLinkedRoles(ctx)
+				}
 				projects, err := s.projects.List(ctx)
 				if err != nil {
 					s.log.Warn("team project scan", "error", err)

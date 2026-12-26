@@ -212,7 +212,10 @@ func Run(buildVersion string) (retErr error) {
 		lifecycle.Record("daemon_exit", fields)
 	}()
 
-	log, openLogFile := newDaemonLogger()
+	log, openLogFile, closeLogFile := newDaemonLogger()
+	// Registered before the other defers, so it runs after them and the log file
+	// stays open for their last lines.
+	defer func() { _ = closeLogFile() }()
 	var browserRuntimeToken string
 	if os.Getenv(browserruntime.RuntimeTokenStdinEnv) == "1" {
 		browserRuntimeToken, err = browserruntime.ReadRuntimeToken(os.Stdin)
@@ -558,6 +561,15 @@ func Run(buildVersion string) (retErr error) {
 					"sessionID", sessionID, "model", model, "error", err)
 			}
 		},
+		// Sync ChatUI's effort choice the same way. Agent lists show it.
+		OnEffortChanged: func(sessionID domain.SessionID, effort string) {
+			if sessMgr == nil {
+				return
+			}
+			if err := sessMgr.PersistChatEffort(ctx, sessionID, effort); err != nil {
+				log.Warn("persist ChatUI effort on session failed", "sessionID", sessionID, "effort", effort, "error", err)
+			}
+		},
 	})
 	chatSvc.SetRenderCheck(renderViaDesktop(browserBroker, "__render-check"))
 	chatSvc.SetRenderMeasure(renderViaDesktop(browserBroker, "__render-measure"))
@@ -680,6 +692,9 @@ func Run(buildVersion string) (retErr error) {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	sessionSvc.SetChatHostStopper(func(ctx context.Context, id domain.SessionID) error {
+		return persistenthost.StopUnreachable(ctx, cfg.DataDir, string(id))
+	})
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
 		ChatHostPID: func(id domain.SessionID) (int, bool) {
@@ -819,12 +834,20 @@ func Run(buildVersion string) (retErr error) {
 			return fmt.Errorf("configure project queue: %w", err)
 		}
 	}
-	var teamCredentials *teamcredential.Credentials
-	if os.Getenv(teamcredential.RequireEnv) == "1" || linkedQueue != "" {
-		teamCredentials, err = teamcredential.LoadOrCreate(cfg.DataDir)
+	queuePRContext, stopQueuePRs := context.WithCancel(ctx)
+	queuePRDone := teamSvc.StartPullRequestSync(queuePRContext, store)
+	defer func() { stopQueuePRs(); <-queuePRDone }()
+	requireTeamCredentials := os.Getenv(teamcredential.RequireEnv) == "1" || linkedQueue != ""
+	var principalCredentials *teamcredential.Credentials
+	if requireTeamCredentials || cfg.RuntimeProfiles {
+		principalCredentials, err = teamcredential.LoadOrCreate(cfg.DataDir)
 		if err != nil {
-			return fmt.Errorf("load team credentials: %w", err)
+			return fmt.Errorf("load Principal credential: %w", err)
 		}
+	}
+	var teamCredentials *teamcredential.Credentials
+	if requireTeamCredentials {
+		teamCredentials = principalCredentials
 		managed, ok := wiredSessMgr.(interface{ SetTeamSessionCredential(func(string) string) })
 		if !ok {
 			return errors.New("session manager does not support team session credentials")
@@ -1268,13 +1291,16 @@ func Run(buildVersion string) (retErr error) {
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
+	sessionReplaceSvc := wireSessionReplace(store, sessionSvc, chatSvc, teamSvc, agentAccountSvc, log)
 	teamContext, stopTeams := context.WithCancel(ctx)
 	teamDone := teamSvc.Start(teamContext)
 	defer func() { stopTeams(); <-teamDone }()
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		Team:               teamSvc,
 		TeamCredentials:    teamCredentials,
+		ProfileCredentials: principalCredentials,
 		SessionForks:       sessionForkSvc,
+		SessionReplace:     sessionReplaceSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,
@@ -1824,8 +1850,9 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // supervisors can capture it separately from any structured stdout protocol
 // added later, and, from when openFile is called, to $AO_DATA_DIR/daemon.log so
 // the log outlives the process that read it. Run opens the file only after it
-// holds the data-dir lock (see deferredLogFile).
-func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
+// holds the data-dir lock (see deferredLogFile). The third result releases the
+// file. It is safe to call more than once.
+func newDaemonLogger() (*slog.Logger, func(dataDir string), func() error) {
 	file := &deferredLogFile{}
 	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	return log, func(dataDir string) {
@@ -1835,7 +1862,7 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 			return
 		}
 		file.attach(rotating)
-	}
+	}, file.Close
 }
 
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary

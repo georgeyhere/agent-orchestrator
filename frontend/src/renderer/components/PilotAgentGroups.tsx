@@ -1,137 +1,165 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { WorkspaceSession } from "../types/workspace";
-import { ChevronDown, ChevronRight, FolderPlus, Pencil, Trash2 } from "./app-icons";
 import { useTranslation } from "react-i18next";
-import { chatRole, PilotRoleMenu, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
+import { QUEUE_ROLES } from "../../shared/pilot-tree";
+import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
+import { recordedModelName } from "../lib/agent-model-choices";
+import { agentLabel } from "../lib/agent-options";
+import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
+import { ChevronDown, ChevronRight } from "./app-icons";
+import { DragButton } from "./PilotDrag";
+import { PilotRoleMenu, PilotRoleRequests, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
+import { formatEffortLabel } from "./settings/EffortPicker";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 type Entry = { session: WorkspaceSession; host?: string };
-type Group = { id: string; name: string; collapsed: boolean };
-type Layout = { groups: Group[]; memberships: Record<string, string> };
+export type PilotProject = { id: string; name: string; entries: Entry[] };
 
-function agentKey(entry: Entry) {
-	return JSON.stringify([entry.host ?? null, entry.session.id]);
+/** The role groups of a project, in display order. */
+const ROLE_ORDER = ["planner", "orchestrator", "chief", "worker", "thread", "other"] as const;
+type Bucket = typeof ROLE_ORDER[number];
+
+const COLLAPSED_KEY = "ao.pilot.agent-collapsed";
+/** The manual groups of an earlier version. AO removes this data. */
+const OLD_GROUPS_PREFIX = "ao.pilot.agent-groups.";
+
+function agentKey(project: string, entry: Entry) {
+	return JSON.stringify([project, entry.host ?? null, entry.session.id]);
 }
 
-function readLayout(key: string): Layout {
+function readCollapsed(): Set<string> {
 	try {
-		const raw = JSON.parse(localStorage.getItem(key) ?? "null") as Layout | null;
-		if (raw && Array.isArray(raw.groups) && raw.memberships && typeof raw.memberships === "object") {
-			return {
-				groups: raw.groups.filter(g => typeof g.id === "string" && typeof g.name === "string"),
-				memberships: raw.memberships,
-			};
+		const old: string[] = [];
+		for (let i = 0; i < localStorage.length; i++) {
+			const key = localStorage.key(i);
+			if (key?.startsWith(OLD_GROUPS_PREFIX)) old.push(key);
 		}
+		for (const key of old) localStorage.removeItem(key);
+		const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]");
+		if (Array.isArray(raw)) return new Set(raw.filter((item): item is string => typeof item === "string"));
 	} catch {
-		// Start with an empty layout if the saved data cannot be read.
+		// Show every group open if the saved state cannot be read.
 	}
-	return { groups: [], memberships: {} };
+	return new Set();
 }
 
-export function PilotAgentGroups({ project, entries, activeId, activeHost, select }: {
+/** The role group of an agent: its queue role, else the session kind. */
+function bucketOf(tier: string | undefined, session: WorkspaceSession): Bucket {
+	if (tier) return (ROLE_ORDER as readonly string[]).includes(tier) ? tier as Bucket : "other";
+	return isOrchestratorSession(session) ? "orchestrator" : "worker";
+}
+
+/**
+ * The row text after the title. The short text shows the machine, the model and
+ * the effort. The full text adds the agent type for the tooltip. Without a model
+ * the agent type stays in the short text.
+ */
+export function agentRowMeta(machine: string, agent: string, model?: string, effort?: string): { short: string; full: string } {
+	const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
+	return model ? { short: join(machine, model, effort), full: join(machine, agent, model, effort) } : { short: join(machine, agent, effort), full: join(machine, agent, effort) };
+}
+
+function AgentRow({ project, entry, pending, current, select }: {
 	project: string;
-	entries: Entry[];
+	entry: Entry;
+	pending?: string;
+	current: boolean;
+	select: (project: string, entry: Entry) => void;
+}) {
+	const { t } = useTranslation();
+	const { session, host } = entry;
+	const title = session.title || session.id;
+	const model = session.model?.trim() || undefined;
+	const effort = session.effort && session.effort !== "default" ? formatEffortLabel(session.effort, t) : undefined;
+	// The session stores the model id. Its name comes from the catalog of the host that runs it.
+	const catalog = useQuery({ ...agentModelsQueryOptions(session.provider, "", host, true), enabled: Boolean(model) }).data;
+	const meta = agentRowMeta(host ? "the-closet" : "PC", agentLabel(session.provider),
+		model && recordedModelName(session.provider, model, catalog?.models ?? []), effort);
+	return <div className="pilot-agent-row">
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<DragButton tab={{ kind: "chat", project, session: session.id, host }} label={title} aria-current={current} onClick={() => select(project, entry)}>
+					<span>{title}</span>
+					<small>{meta.short}{pending && " · " + pending}</small>
+				</DragButton>
+			</TooltipTrigger>
+			<TooltipContent side="right">{meta.full}</TooltipContent>
+		</Tooltip>
+		<PilotRoleMenu project={project} entry={entry} title={title} />
+	</div>;
+}
+
+function Heading({ open, level, name, count, toggle }: { open: boolean; level: "project" | "role"; name: string; count: number; toggle: () => void }) {
+	const Chevron = open ? ChevronDown : ChevronRight;
+	return <button className={"pilot-agent-heading pilot-agent-level-" + level} aria-expanded={open} aria-label={name + ", " + count + (count === 1 ? " agent" : " agents")} onClick={toggle}>
+		<Chevron width={14} /><span>{name}</span><small>{count}</small>
+	</button>;
+}
+
+function ProjectAgents({ project, collapsed, toggle, activeProject, activeId, activeHost, select }: {
+	project: PilotProject;
+	collapsed: Set<string>;
+	toggle: (key: string) => void;
+	activeProject: string;
 	activeId?: string;
 	activeHost?: string;
-	select: (entry: Entry) => void;
+	select: (project: string, entry: Entry) => void;
 }) {
-	const storageKey = "ao.pilot.agent-groups." + project;
-	const [layout, setLayout] = useState(() => readLayout(storageKey));
-	const [editing, setEditing] = useState<string>();
-	const [name, setName] = useState("");
-	const [error, setError] = useState("");
-	const roles = useQueueRoles(project).data;
 	const { t } = useTranslation();
 	const roleLabel = useRoleLabel();
+	const roles = useQueueRoles(project.id).data;
+	const label = (bucket: Bucket) => (QUEUE_ROLES as readonly string[]).includes(bucket) ? roleLabel(bucket as typeof QUEUE_ROLES[number]) :
+		bucket[0].toUpperCase() + bucket.slice(1);
+	const rows = project.entries.map(entry => {
+		const role = queueRoleOf(roles, entry.session.id, entry.host);
+		return { entry, role, bucket: bucketOf(role.agent?.tier ?? role.role ?? undefined, entry.session) };
+	});
+	const open = !collapsed.has(project.id);
 
-	function save(next: Layout) {
-		setLayout(next);
+	return <section className="pilot-agent-project" aria-label={project.name}>
+		<Heading open={open} level="project" name={project.name} count={rows.length} toggle={() => toggle(project.id)} />
+		{open && <>
+			<PilotRoleRequests project={project.id} entries={project.entries} />
+			{!rows.length && <small className="pilot-agent-empty">No agents</small>}
+			{ROLE_ORDER.map(bucket => {
+				const members = rows.filter(row => row.bucket === bucket);
+				if (!members.length) return null;
+				const key = project.id + "/" + bucket;
+				const roleOpen = !collapsed.has(key);
+				return <div key={bucket} className="pilot-agent-role" role="group" aria-label={project.name + " " + label(bucket)}>
+					<Heading open={roleOpen} level="role" name={label(bucket)} count={members.length} toggle={() => toggle(key)} />
+					{roleOpen && members.map(({ entry, role }) => <AgentRow key={agentKey(project.id, entry)} project={project.id} entry={entry}
+						current={project.id === activeProject && entry.session.id === activeId && entry.host === activeHost} select={select}
+						pending={role.pending ? t("pilot.role.requested", { role: roleLabel(role.pending.role) }) : undefined} />)}
+				</div>;
+			})}
+		</>}
+	</section>;
+}
+
+/** Every agent of every shared project, grouped by project and then by role. */
+export function PilotAgentGroups({ projects, activeProject, activeId, activeHost, select }: {
+	projects: PilotProject[];
+	activeProject: string;
+	activeId?: string;
+	activeHost?: string;
+	select: (project: string, entry: Entry) => void;
+}) {
+	const [collapsed, setCollapsed] = useState(readCollapsed);
+
+	function toggle(key: string) {
+		const next = new Set(collapsed);
+		if (!next.delete(key)) next.add(key);
+		setCollapsed(next);
 		try {
-			localStorage.setItem(storageKey, JSON.stringify(next));
-			setError("");
+			localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
 		} catch {
-			setError("Cannot save the agent groups on this device.");
+			// The groups still work for this session if the device cannot save them.
 		}
 	}
 
-	function startEdit(group?: Group) {
-		setEditing(group?.id ?? "");
-		setName(group?.name ?? "");
-		setError("");
-	}
-
-	function saveGroup() {
-		const title = name.trim();
-		if (!title || layout.groups.some(group => group.id !== editing && group.name.toLowerCase() === title.toLowerCase())) {
-			setError("Enter a unique group name.");
-			return;
-		}
-		const groups = editing ? layout.groups.map(group => group.id === editing ? { ...group, name: title } : group) :
-			[...layout.groups, { id: crypto.randomUUID(), name: title, collapsed: false }];
-		save({ ...layout, groups });
-		setEditing(undefined);
-	}
-
-	function removeGroup(id: string) {
-		save({
-			groups: layout.groups.filter(group => group.id !== id),
-			memberships: Object.fromEntries(Object.entries(layout.memberships).filter(([, groupId]) => groupId !== id)),
-		});
-		setEditing(undefined);
-	}
-
-	function move(entry: Entry, groupId: string) {
-		const memberships = { ...layout.memberships };
-		if (groupId) memberships[agentKey(entry)] = groupId;
-		else delete memberships[agentKey(entry)];
-		save({ ...layout, memberships });
-	}
-
-	function groupFor(entry: Entry) {
-		const id = layout.memberships[agentKey(entry)];
-		return layout.groups.some(group => group.id === id) ? id : "";
-	}
-
-	function row(entry: Entry) {
-		const { session, host } = entry;
-		const title = session.title || session.id;
-		const role = queueRoleOf(roles, session.id, host);
-		return <div key={agentKey(entry)} className="pilot-agent-row">
-			<button aria-current={session.id === activeId && host === activeHost} onClick={() => select(entry)}>
-				<span>{title}</span>
-				<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider} · {roleLabel(chatRole(role, session))}
-					{role.pending && " · " + t("pilot.role.requested", { role: roleLabel(role.pending.role) })}</small>
-			</button>
-			<PilotRoleMenu project={project} entry={entry} title={title} />
-			{layout.groups.length > 0 && <select aria-label={"Move " + title + " to group"} title="Move agent to group"
-				value={groupFor(entry)} onChange={event => move(entry, event.target.value)}>
-				<option value="">Ungrouped</option>
-				{layout.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
-			</select>}
-		</div>;
-	}
-
-	return <nav className="pilot-agent-groups" aria-label="Agent groups">
-		<button className="pilot-group-add" onClick={() => startEdit()}><FolderPlus width={14} /> Add group</button>
-		{editing !== undefined && <form className="pilot-group-form" onSubmit={event => { event.preventDefault(); saveGroup(); }}>
-			<label>Group name<input autoFocus value={name} maxLength={80} onChange={event => setName(event.target.value)} /></label>
-			<div><button type="submit">Save group</button><button type="button" onClick={() => setEditing(undefined)}>Cancel</button></div>
-		</form>}
-		{error && <small role="alert">{error}</small>}
-		{layout.groups.map(group => {
-			const members = entries.filter(entry => groupFor(entry) === group.id);
-			return <section key={group.id} className="pilot-agent-group">
-				<div className="pilot-group-header">
-					<button aria-label={group.name + ", " + members.length + (members.length === 1 ? " agent" : " agents")} aria-expanded={!group.collapsed} onClick={() => save({ ...layout, groups: layout.groups.map(item =>
-						item.id === group.id ? { ...item, collapsed: !item.collapsed } : item) })}>
-						{group.collapsed ? <ChevronRight width={14} /> : <ChevronDown width={14} />}<span>{group.name}</span><small>{members.length}</small>
-					</button>
-					<button aria-label={"Rename " + group.name} title="Rename group" onClick={() => startEdit(group)}><Pencil width={13} /></button>
-					<button aria-label={"Remove " + group.name} title="Remove group and move agents to Ungrouped" onClick={() => removeGroup(group.id)}><Trash2 width={13} /></button>
-				</div>
-				{!group.collapsed && members.map(row)}
-			</section>;
-		})}
-		{layout.groups.length > 0 && <div className="pilot-group-heading">Ungrouped</div>}
-		{entries.filter(entry => !groupFor(entry)).map(row)}
-	</nav>;
+	return <TooltipProvider><nav className="pilot-agent-groups" aria-label="Agents">
+		{projects.map(project => <ProjectAgents key={project.id} project={project} collapsed={collapsed} toggle={toggle}
+			activeProject={activeProject} activeId={activeId} activeHost={activeHost} select={select} />)}
+	</nav></TooltipProvider>;
 }

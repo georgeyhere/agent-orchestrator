@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
-import type { PilotTask, PlanChange, RoleChange } from "../shared/pilot-tree";
-import { canSplit } from "../shared/pilot-tree";
+import { canSplit, QUEUE_CONTRACT, type PilotTask, type PlanChange, type RoleChange } from "../shared/pilot-tree";
 import { buildTree, planArgs, roleArgs } from "./pilot-plan";
 
 const requestId = "cab1cbf3-9e60-4506-9433-34cbbb55b66d";
@@ -19,6 +20,14 @@ it("passes the definition and the decision as data", () => {
 	const review = { kind: "review" as const, id: "T-2", requestId, revision: 4, approve: false, body: "--approve" };
 	expect(planArgs(review)).toEqual(["review", "T-2", "--request-id=" + requestId, "--rev=4", "--return", "--body=--approve"]);
 	expect(() => planArgs({ ...review, body: " " })).toThrow();
+});
+
+it("builds a release with the reason as data and refuses an empty or oversized reason", () => {
+	const release = { kind: "release" as const, id: "T-6", requestId, revision: 5, reason: "--force: session stopped" };
+	expect(planArgs(release)).toEqual(["release", "T-6", "--request-id=" + requestId, "--rev=5", "--reason=--force: session stopped"]);
+	expect(() => planArgs({ ...release, reason: "  " })).toThrow();
+	expect(() => planArgs({ ...release, reason: "x".repeat(2001) })).toThrow();
+	expect(() => planArgs({ ...release, id: "--help" })).toThrow();
 });
 
 it("binds all mutations to a revision and refuses other commands and malformed values", () => {
@@ -78,4 +87,22 @@ it("builds role changes from structured values and refuses other roles and malfo
 		expect(() => roleArgs({ ...change, requestId } as RoleChange)).toThrow();
 	}
 	expect(() => roleArgs({ kind: "approve", request: "R-1", requestId: "x" })).toThrow();
+});
+
+it("passes the assessment as data and checks it again", () => {
+	const assessment = { judgement: "medium", risk: "high", scope: "small", reason: "The change touches a shared contract.",
+		skills: ["go", "desktop-verify"], allowed_agents: [] };
+	const args = planArgs({ ...create, brief: "", assessment });
+	expect(args).toContain("--assessment=" + JSON.stringify({ judgement: "medium", risk: "high", scope: "small",
+		reason: "The change touches a shared contract.", skills: ["go", "desktop-verify"], allowed_agents: null }));
+	expect(planArgs({ ...create, brief: "" })).not.toContain(expect.stringContaining("--assessment"));
+	for (const bad of [{ risk: "critical" }, { scope: "huge" }, { reason: " " }, { reason: "word ".repeat(26) },
+		{ reason: "One.\nTwo." }, { skills: ["Go Lang"] }, { skills: ["go", "go"] }, { allowed_agents: ["--x"] }, { skills: Array(17).fill("a").map((x, i) => x + i) }]) {
+		expect(() => planArgs({ ...create, brief: "", assessment: { ...assessment, ...bad } })).toThrow();
+	}
+});
+
+it("uses the queue contract of the embedded Python queue", () => {
+	const source = readFileSync(path.resolve(process.cwd(), "../backend/internal/service/team/python/aoteam/queue.py"), "utf8");
+	expect(source.match(/^CONTRACT = (\d+)$/m)?.[1]).toBe(String(QUEUE_CONTRACT));
 });

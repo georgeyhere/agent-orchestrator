@@ -71,7 +71,9 @@ type Service struct {
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
-	onModelChanged   func(domain.SessionID, string)
+	onModelChanged func(domain.SessionID, string)
+	// onEffortChanged syncs ChatUI's effort choice to session metadata.
+	onEffortChanged  func(domain.SessionID, string)
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
 	renders          RenderFiles
@@ -193,6 +195,9 @@ type Options struct {
 	// OnModelChanged syncs ChatUI's model override to session metadata before
 	// the next prompt routes. Nil leaves session metadata unchanged.
 	OnModelChanged func(domain.SessionID, string)
+	// OnEffortChanged syncs ChatUI's effort choice to session metadata, where
+	// agent lists read it. Nil leaves session metadata unchanged.
+	OnEffortChanged func(domain.SessionID, string)
 	// StopProviderHost destroys current ownership on explicit teardown or failed hibernation,
 	// even if its daemon attachment already failed. Never used by StopAll.
 	StopProviderHost func(context.Context, domain.SessionID) error
@@ -241,6 +246,7 @@ func New(opts Options) *Service {
 		prChanged:              opts.PRChanged,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
+		onEffortChanged:        opts.OnEffortChanged,
 		stopProviderHost:       opts.StopProviderHost,
 		renders:                opts.Renders,
 		dataDir:                opts.DataDir,
@@ -2957,14 +2963,26 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 	return controller.Settings(), nil
 }
 
-// persistPickedModel keeps session metadata in sync with the Chat model choice,
-// including clearing an override before a later TUI rebuild.
+// persistPickedModel keeps session metadata in sync with the Chat model and
+// effort choices, including clearing an override before a later TUI rebuild.
 func (s *Service) persistPickedModel(id domain.SessionID, previous, next domain.ConversationSettings) {
 	model := strings.TrimSpace(next.Model)
-	if model == strings.TrimSpace(previous.Model) || s.onModelChanged == nil {
-		return
+	if model != strings.TrimSpace(previous.Model) && s.onModelChanged != nil {
+		s.onModelChanged(id, model)
 	}
-	s.onModelChanged(id, model)
+	effort := pickedEffort(next.ReasoningEffort)
+	if effort != pickedEffort(previous.ReasoningEffort) && s.onEffortChanged != nil {
+		s.onEffortChanged(id, effort)
+	}
+}
+
+// pickedEffort maps the picker's "default" choice to the empty provider default.
+func pickedEffort(effort string) string {
+	effort = strings.TrimSpace(effort)
+	if effort == "default" {
+		return ""
+	}
+	return effort
 }
 
 // RelayChatTurn delivers a message AO is carrying for someone else.
@@ -3045,12 +3063,48 @@ func (s *Service) relayChatTurn(
 		if err != nil {
 			return "", err
 		}
-		turn, err := controller.Send(ctx, msg)
+		turn, err := s.deliverRelay(ctx, controller, msg, options)
 		release()
 		if err != nil {
 			return "", err
 		}
 		return turn.ID, nil
+	}
+}
+
+// deliverRelay hands a relayed message to a live controller.
+//
+// A message that an agent sends (`ao send`), or that a user writes through
+// `ao send`, joins a running turn in the same way as a message that the user
+// types in the composer: the agent gets it during the turn. Without this, such a
+// message waited above the composer until the turn ended, and a long turn held
+// it for a long time. If the harness cannot take guidance in a running turn, or
+// the turn cannot take it now, the message stays queued and the controller
+// delivers it when the turn ends. Lifecycle nudges and other system relays
+// always queue: they must not interrupt a turn.
+func (s *Service) deliverRelay(
+	ctx context.Context,
+	controller *Controller,
+	msg ports.ChatUserMessage,
+	options ports.MessageDeliveryOptions,
+) (domain.ConversationTurn, error) {
+	if options.SenderSessionID == "" && !options.AuthoredByUser {
+		return controller.Send(ctx, msg)
+	}
+	if msg.ClientMessageID == "" {
+		// SteerOrSend needs a handle that makes a retry safe.
+		msg.ClientMessageID = s.newID()
+	}
+	result, err := controller.SteerOrSend(ctx, msg, false)
+	switch {
+	case err == nil && result.Steered:
+		return domain.ConversationTurn{ID: result.Steer.ProviderTurnID}, nil
+	case err == nil:
+		return result.Turn, nil
+	case errors.Is(err, ErrSteerUnsupported), errors.Is(err, ErrTurnNotSteerable), errors.Is(err, ErrSteerContentUnsupported):
+		return controller.Send(ctx, msg)
+	default:
+		return domain.ConversationTurn{}, err
 	}
 }
 

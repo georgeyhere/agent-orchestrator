@@ -373,6 +373,7 @@ type Store interface {
 	CommitClientRequestSession(ctx context.Context, id domain.SessionID) error
 	UpdateSession(ctx context.Context, rec domain.SessionRecord) error
 	UpdateSessionModel(ctx context.Context, id domain.SessionID, model string) (bool, error)
+	UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	// UpdateSessionArtifactOutput is the only write that changes artifact_dir
 	// and session_output_type on an existing row; UpdateSession leaves them
@@ -532,6 +533,10 @@ type Manager struct {
 	statusRecoveries            map[domain.SessionID]statusRecovery
 	statusVerificationLimit     time.Duration
 	startupChatRetryDelays      []time.Duration
+	chatHostStoppedByReboot     func(domain.SessionID) bool
+	resumeChatAfterReboot       bool
+	rebootStoppedMu             sync.Mutex
+	rebootStoppedChats          []domain.SessionID
 	agentOpMu                   sync.Mutex
 	agentOperations             map[domain.SessionID]agentOperationKind
 	// launchStartWait bounds the wait to see a new supervised launch alive.
@@ -944,7 +949,13 @@ type Deps struct {
 	// RunFilePath is exported to spawned agents as AO_RUN_FILE so their hook
 	// callbacks reach this daemon even when another AO daemon is also running.
 	RunFilePath string
-	Clock       func() time.Time
+	// ChatHostStoppedByReboot reports that the recorded persistent Chat host
+	// of a session ended in an earlier OS boot. Nil disables reboot handling.
+	ChatHostStoppedByReboot func(domain.SessionID) bool
+	// ResumeChatAfterReboot resumes Chat sessions that an OS restart stopped,
+	// after the startup pass. When false, they stay stopped for the principal.
+	ResumeChatAfterReboot bool
+	Clock                 func() time.Time
 	// LookPath overrides exec.LookPath for the pre-launch agent-binary check.
 	// Production wiring leaves this nil and the manager defaults to
 	// exec.LookPath; tests inject a stub so they need not seed real binaries.
@@ -1009,6 +1020,8 @@ func New(d Deps) *Manager {
 		attachments:                    attachmentstore.New(d.DataDir),
 		attachmentSuffix:               randomSuffix,
 		dataDir:                        d.DataDir,
+		chatHostStoppedByReboot:        d.ChatHostStoppedByReboot,
+		resumeChatAfterReboot:          d.ResumeChatAfterReboot,
 		runFilePath:                    strings.TrimSpace(d.RunFilePath),
 		clock:                          d.Clock,
 		reconcileWorkers:               d.ReconcileWorkers,
@@ -1513,7 +1526,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		// worktree is created afresh below, which records its own outcome.
 		prepared(nil)
 	}
-	if ws.Path == "" {
+	adopted := false
+	if ws.Path == "" && cfg.AdoptWorkspace != nil {
+		ws, err = m.adoptSessionWorkspace(ctx, project, cfg.AdoptWorkspace, id)
+		if err == nil {
+			adopted = true
+			// A failed spawn must never remove a worktree it did not make.
+			ctx = context.WithValue(ctx, adoptedWorkspaceKey{}, ws.Path)
+		}
+	} else if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project)
 		fetched(nil)
@@ -1534,7 +1555,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Per-project workspace provisioning: symlink shared files, then run any
 	// post-create commands (e.g. `pnpm install`) before the agent launches.
 	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
-	err = m.provisionWorkspace(ctx, project, ws.Path)
+	if !adopted {
+		// An adopted worktree was set up when its first session started.
+		err = m.provisionWorkspace(ctx, project, ws.Path)
+	}
 	provisioned(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
@@ -2436,6 +2460,10 @@ func spawnGitSingleLine(ctx context.Context, root string, args ...string) (strin
 }
 
 func (m *Manager) destroySpawnWorkspace(ctx context.Context, ws ports.WorkspaceInfo, workspaceProject *ports.WorkspaceProjectInfo) bool {
+	if adopted, ok := ctx.Value(adoptedWorkspaceKey{}).(string); ok && adopted == ws.Path {
+		m.logger.Warn("spawn rollback: workspace belongs to another session; preserving workspace", "sessionID", ws.SessionID, "workspacePath", ws.Path)
+		return false
+	}
 	if release, ok := ctx.Value(spawnWorkspaceGateKey{}).(func()); ok {
 		release()
 	}
@@ -4295,6 +4323,19 @@ func (m *Manager) PersistChatModel(ctx context.Context, id domain.SessionID, mod
 	return nil
 }
 
+// PersistChatEffort records or clears the ChatUI effort choice, like
+// PersistChatModel. Agent lists and a later TUI rebuild read it.
+func (m *Manager) PersistChatEffort(ctx context.Context, id domain.SessionID, effort string) error {
+	updated, err := m.store.UpdateSessionEffort(ctx, id, strings.TrimSpace(effort))
+	if err != nil {
+		return fmt.Errorf("persist chat effort %s: %w", id, err)
+	}
+	if !updated {
+		return fmt.Errorf("persist chat effort %s: %w", id, ErrNotFound)
+	}
+	return nil
+}
+
 // SaveAndTeardownAll captures uncommitted work and tears down every live
 // session that has a workspace path. It is the shutdown path for the daemon:
 // each session's uncommitted work is stashed into a preserve ref, the ref is
@@ -4798,6 +4839,9 @@ func (m *Manager) reconcileLivePass(ctx context.Context, recs []domain.SessionRe
 	wg.Wait()
 	if len(retryChats) > 0 && ctx.Err() == nil {
 		go m.retryStartupChatChecks(ctx, retryChats)
+	}
+	if stopped := m.takeRebootStoppedChats(); len(stopped) > 0 && m.resumeChatAfterReboot && ctx.Err() == nil {
+		go m.resumeChatsAfterReboot(ctx, stopped)
 	}
 }
 

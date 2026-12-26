@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fx/herdr"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/container/dockerreap"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
@@ -304,6 +305,9 @@ type sessionLifecycle interface {
 	// session's durable metadata before the next prompt routes. A later TUI
 	// rebuild reads it back so ChatUI model changes survive the handoff.
 	PersistChatModel(ctx context.Context, id domain.SessionID, model string) error
+	// PersistChatEffort records the effort the user picked in ChatUI, like
+	// PersistChatModel.
+	PersistChatEffort(ctx context.Context, id domain.SessionID, effort string) error
 }
 
 // sessionLifecycleMessenger adapts sessionLifecycle to ports.AgentMessenger so
@@ -381,10 +385,17 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		AgentBrowserToken:   cfg.AgentBrowserToken,
 		DataDir:             cfg.DataDir,
 		RunFilePath:         cfg.RunFilePath,
-		BackgroundContext:   ctx,
-		Logger:              log,
-		ReconcileWorkers:    startupReconcileWorkers,
-		CodexOperationGate:  codexOperationGate,
+		// The host record stays on disk after its host dies, so it tells
+		// whether the host ended in an earlier OS boot.
+		ChatHostStoppedByReboot: func(id domain.SessionID) bool {
+			status, err := persistenthost.Inspect(ctx, cfg.DataDir, string(id))
+			return err == nil && status.State == persistenthost.HostStateStoppedByReboot
+		},
+		ResumeChatAfterReboot: cfg.ResumeChatAfterReboot,
+		BackgroundContext:     ctx,
+		Logger:                log,
+		ReconcileWorkers:      startupReconcileWorkers,
+		CodexOperationGate:    codexOperationGate,
 	})
 	mgr.SetAgentReadiness(agentReadiness)
 	scmProvider := newMultiSCMProvider(cfg.GitLab, log)

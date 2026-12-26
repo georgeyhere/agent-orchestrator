@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 // -- fakeRunner test seam --
@@ -138,7 +140,17 @@ func TestNewUsesAppOwnedTmuxSocketFromEnv(t *testing.T) {
 	}
 }
 
+// skipOnWindows skips a test that needs a POSIX shell or an executable file
+// named tmux. Windows uses the ConPTY runtime, never tmux.
+func skipOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("tmux is not used on Windows, and this test needs a POSIX shell")
+	}
+}
+
 func TestNewUsesSystemTmuxForLegacyDefaultSocket(t *testing.T) {
+	skipOnWindows(t)
 	binDir := t.TempDir()
 	systemTmux := filepath.Join(binDir, "tmux")
 	if err := os.WriteFile(systemTmux, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -186,6 +198,7 @@ func TestNewLeavesLegacyTmuxUnavailableWithoutSystemTmux(t *testing.T) {
 // execRunner (not the fakeRunner test seam every other test in this file
 // uses), so it is the only test that would catch a regression here.
 func TestExecRunnerRunsFromStableDir(t *testing.T) {
+	skipOnWindows(t)
 	out, err := (execRunner{}).Run(context.Background(), nil, "sh", "-c", "pwd")
 	if err != nil {
 		t.Fatalf("execRunner.Run: %v", err)
@@ -215,6 +228,7 @@ func TestExecRunnerRunsFromStableDir(t *testing.T) {
 // with "chdir <dir>: no such file or directory" — the same dead-cwd failure
 // #2775 was about, just moved. Run must degrade to a directory that exists.
 func TestExecRunnerFallsBackWhenTempDirMissing(t *testing.T) {
+	skipOnWindows(t)
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "deleted-by-an-update"))
 	if _, err := os.Stat(os.TempDir()); !os.IsNotExist(err) {
 		t.Fatalf("precondition: os.TempDir() %q should not exist, stat err = %v", os.TempDir(), err)
@@ -476,6 +490,7 @@ func TestCreateCommandTerminalExitsWhenCommandCompletes(t *testing.T) {
 }
 
 func TestCreateLaunchCommandExportsEnvVars(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	oldGetenv := getenv
 	getenv = func(key string) string {
 		if key == "PATH" {
@@ -562,6 +577,7 @@ func readLaunchEnv(t *testing.T, launchCmd string) string {
 }
 
 func TestLaunchKeepsEnvironmentValuesOutOfTmuxArgv(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	const secret = "sk-proj-saved-provider-key"
 	cfg := ports.RuntimeConfig{
 		SessionID:     "sess-1",

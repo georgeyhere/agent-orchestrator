@@ -22,7 +22,39 @@ export const taskSections = {
 } as const;
 export type TaskDefinition = { type: keyof typeof taskSections } & Record<string, string>;
 
+// Assessment of a task. The levels are coarse on purpose.
+export const ASSESSMENT_LEVELS = ["low", "medium", "high"] as const;
+export const ASSESSMENT_SCOPES = ["small", "medium", "large"] as const;
+export type Assessment = {
+	judgement: string; risk: string; scope: string; reason: string; skills?: string[]; allowed_agents?: string[] | null;
+};
+// The values of the form. An empty list removes the field.
+export type AssessmentChange = Required<Assessment>;
+export const SKILL_TAG = /^[a-z0-9][a-z0-9-]*$/;
+export const AGENT_ENTRY = /^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/;
+
+/** The review outcome of a task, for the principal to see if the levels were too low. */
+export function reviewOutcomeLabel(task: Pick<PilotTask, "review_outcome" | "review_returns">): string {
+	const returns = task.review_returns ?? 0;
+	switch (task.review_outcome) {
+		case "approved_first": return "Approved first time";
+		case "approved_after_return": return `Approved after ${returns} ${returns === 1 ? "return" : "returns"}`;
+		case "returned": return `Returned ${returns} ${returns === 1 ? "time" : "times"}`;
+		default: return "Not reviewed yet";
+	}
+}
+
 type Progress = { done: number; total: number };
+export type PilotTaskPR = {
+	task_id: string;
+	url: string;
+	number: number;
+	repository: string;
+	session: string | null;
+	host: string;
+	state: "unknown" | "open" | "draft" | "merged" | "closed";
+	ci: "unknown" | "passing" | "failing" | "pending";
+};
 export type PilotTask = {
 	id: string;
 	seq: number;
@@ -47,12 +79,17 @@ export type PilotTask = {
 	acceptance?: string | null;
 	definition?: TaskDefinition | null;
 	reviewer?: string | null;
+	// null (or missing) means the task is not assessed.
+	assessment?: Assessment | null;
+	review_outcome?: string | null;
+	review_returns?: number;
 	feedback?: string | null;
 	result?: string | null;
 	evidence?: string | null;
 	progress?: Progress;
 	dependencies?: string[];
 	children?: PilotTask[];
+	pull_requests?: PilotTaskPR[];
 };
 export type PilotTree = { tasks: PilotTask[]; progress: Progress; actor: string };
 export function canPlan(task: PilotTask, actor: string) {
@@ -66,7 +103,7 @@ export function canSplit(task: PilotTask, actor: string) {
 export type TaskEvent = Pick<PilotTask, "title" | "revision" | "state" | "definition" | "result" | "evidence" | "feedback"> &
 	{ action: "created" | "edited" | "submitted" | "reviewed" | "archived" | "restored" | "split" | "split_completed" | "cancelled"; actor: string; created_at: string };
 export type TaskDetails = { history?: TaskEvent[]; task: PilotTask; dependencies: string[]; inherited_dependencies?: string[]; dependents: string[] };
-export type PlanFields = { definition?: TaskDefinition; review?: boolean; title: string; priority: string; brief: string; hosts: string[] };
+export type PlanFields = { definition?: TaskDefinition; assessment?: AssessmentChange; review?: boolean; title: string; priority: string; brief: string; hosts: string[] };
 export type SplitSubtask = {
 	key: string;
 	title: string;
@@ -86,6 +123,7 @@ export type PlanChange = { requestId: string } & (
 	| ({ kind: "split"; tasks: SplitSubtask[] } & Target)
 	| ({ kind: "cancel"; reason: string } & Target)
 	| ({ kind: "review"; approve: boolean; body: string } & Target)
+	| ({ kind: "release"; reason: string } & Target)
 	| ({ kind: "move"; parent: string | null } & Target)
 	| ({ kind: "add" | "remove"; prerequisite: string } & Target)
 );
@@ -93,6 +131,12 @@ export type PlanResult = { task: PilotTask } | { error: string; code: string };
 
 // Queue roles of pilot agents. A role is also the agent's authority tier.
 export const QUEUE_ROLES = ["worker", "planner", "orchestrator"] as const;
+/**
+ * The queue contract of this desktop build. It is CONTRACT in the embedded
+ * Python queue (backend/internal/service/team/python/aoteam/queue.py). Each
+ * queue home response gives its own contract. Responses without one are contract 1.
+ */
+export const QUEUE_CONTRACT = 2;
 export type QueueRole = typeof QUEUE_ROLES[number];
 // host is the enrolled host ID ("pc" or "the-closet"). session is the chat's AO
 // session ID, or null until the chat uses the queue after this change.
@@ -101,7 +145,7 @@ export type RoleRequest = { id: string; agent: string; role: QueueRole; requeste
 	state: "pending" | "approved" | "denied" | "superseded"; decided_by: string | null; decided_at: string | null; note: string | null };
 // A role that the Principal chose for a chat before it used the queue.
 export type RolePreset = { host: string; session: string; role: QueueRole; created_at: string };
-export type QueueRoles = { actor: string; agents: QueueAgent[]; requests: RoleRequest[]; presets: RolePreset[] };
+export type QueueRoles = { actor: string; contract?: number; agents: QueueAgent[]; requests: RoleRequest[]; presets: RolePreset[] };
 export type RoleChange = { requestId: string } & (
 	| { kind: "set"; role: QueueRole; agent: string }
 	| { kind: "preset"; role: QueueRole; host: string; session: string }

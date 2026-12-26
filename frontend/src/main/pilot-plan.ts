@@ -1,8 +1,31 @@
-import { QUEUE_ROLES, type PilotTask, type PilotTree, type PlanChange, type RoleChange } from "../shared/pilot-tree";
+import {
+	AGENT_ENTRY, ASSESSMENT_LEVELS, ASSESSMENT_SCOPES, QUEUE_ROLES, SKILL_TAG,
+	type AssessmentChange, type PilotTask, type PilotTree, type PlanChange, type RoleChange,
+} from "../shared/pilot-tree";
 
 export function taskId(id: string) {
 	if (typeof id !== "string" || !/^T-[1-9]\d{0,15}$/.test(id)) throw new Error("Invalid task ID");
 	return id;
+}
+
+// The queue checks the same rules again. An empty list becomes null, which removes the field.
+export function assessmentArg(value: AssessmentChange): string {
+	const level = (item: unknown, allowed: readonly string[]) => {
+		if (typeof item !== "string" || !allowed.includes(item)) throw new Error("Invalid assessment");
+		return item;
+	};
+	const list = (items: unknown, pattern: RegExp, limit: number) => {
+		if (!Array.isArray(items) || items.length > 16 || new Set(items).size !== items.length ||
+			items.some(item => typeof item !== "string" || !pattern.test(item) || item.length > limit)) throw new Error("Invalid assessment list");
+		return items.length ? items : null;
+	};
+	const reason = typeof value.reason === "string" ? value.reason.trim() : "";
+	if (!reason || reason.length > 300 || reason.includes("\n") || reason.split(/\s+/).length > 25) throw new Error("Invalid assessment reason");
+	return JSON.stringify({
+		judgement: level(value.judgement, ASSESSMENT_LEVELS), risk: level(value.risk, ASSESSMENT_LEVELS),
+		scope: level(value.scope, ASSESSMENT_SCOPES), reason,
+		skills: list(value.skills, SKILL_TAG, 40), allowed_agents: list(value.allowed_agents, AGENT_ENTRY, 128),
+	});
 }
 
 // The renderer submits structured form values, never a command or a path.
@@ -19,6 +42,10 @@ export function planArgs(change: PlanChange): string[] {
 			if (typeof change.approve !== "boolean" || typeof change.body !== "string" || !change.body.trim() ||
 				change.body.length > 12000 || change.body.includes("\0")) throw new Error("Invalid review");
 			return ["review", change.id, ...flags, change.approve ? "--approve" : "--return", "--body=" + change.body.trim()];
+		case "release":
+			if (typeof change.reason !== "string" || !change.reason.trim() || change.reason.length > 2000 ||
+				change.reason.includes("\0")) throw new Error("Invalid release reason");
+			return ["release", change.id, ...flags, "--reason=" + change.reason.trim()];
 		case "archive":
 		case "restore":
 			return [change.kind, change.id, ...flags];
@@ -45,6 +72,7 @@ export function planArgs(change: PlanChange): string[] {
 	if (!["P0", "P1", "P2", "P3"].includes(priority)) throw new Error("Invalid priority");
 	flags.push("--priority=" + priority);
 	if (change.definition) flags.push("--definition=" + JSON.stringify(change.definition));
+	if (change.assessment) flags.push("--assessment=" + assessmentArg(change.assessment));
 	if (change.review === true) flags.push("--review=principal");
 	if (brief.trim()) flags.push("--brief=" + brief.trim());
 	if (!Array.isArray(hosts) || hosts.length > 2 || hosts.some(h => !["any", "pc", "the-closet"].includes(h)) ||

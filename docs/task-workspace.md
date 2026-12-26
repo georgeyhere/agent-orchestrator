@@ -20,6 +20,7 @@ The main area is a set of panes. Each pane has a row of tabs and shows one tab a
 | Tab | What it shows |
 | --- | --- |
 | Tasks | The task tree of one project |
+| Memory | The Datashard memory of one project. It is read-only. |
 | Chat | One agent. The tab shows the agent name, the project and the role. The pane header shows the machine (PC or the-closet). |
 | New agent | The form that starts an agent |
 
@@ -33,12 +34,29 @@ The main area is a set of panes. Each pane has a row of tabs and shows one tab a
 
 The role on a Chat tab comes from the task queue. If the queue has no role for the agent, AO shows the session kind: Worker or Orchestrator.
 
-## Group agents
+## Read project memory
 
-Select **Add group** under Agents and enter a name. Use the list beside an agent to move it into a group.
-A group can contain agents from both machines. Select its name to show or hide the agents.
-Use the pencil to rename the group or the trash button to remove it. Removing a group moves its agents to Ungrouped.
-AO saves the groups for each project on this device.
+Select the book button beside a project in the sidebar to open its **Memory** tab. Each tab shows one project. The Shared tasks project has no memory tab.
+
+- The list shows the title, kind, status, confidence and review date of each page. By default it shows pages that are active or disputed.
+- Enter text and select **Search** to search the pages. Use **Scope** to show one scope, for example `project/team`. Use **Status** to show draft, superseded or archived pages, or **Any status** to show all pages.
+- Select a page to read it. The reader shows the page text as plain text and lists the pages that are related to it. Select a related page to open it in the same tab. Select **Back** to return to the previous page and then to the list. A long page loads more text when you select **Show more**.
+- The tab reads from the PC. If the project is only on the-closet, it reads from the-closet.
+- If the project has no `.datashard.json` binding, the tab says so.
+- The daemon reads memory with the team Python runtime. Set `AO_TEAM_PYTHON` to Python 3.11 or newer. With an older Python, the tab shows "Team orchestration requires Python 3.11 or newer".
+- The tab reads the memory root that Datashard resolves: `DATASHARD_MEMORY_ROOT`, then the binding, then `~/.datashard-memory`.
+
+The Memory tab cannot change memory. It has no write action, and the daemon route behind it (`GET /api/v1/projects/{projectId}/memory`) allows only the Datashard operations that read: browse, read and related. Agents continue to write memory through the team operations.
+
+## Agent list
+
+The agent list shows the agents of all shared projects on PC and on the-closet. It does not depend on the project that you selected. It includes orchestrator sessions.
+
+The list has two levels. The first level is the project. The second level is the role: Planner, Orchestrator, Chief, Worker, Thread, then Other. A role group shows only if it has agents. The role comes from the task queue. If the queue has no role for the agent, AO uses the session kind.
+
+Select the name of a project or of a role to show or hide its agents. AO saves this state on this device. Select an agent to show its Chat tab, as described in [Panes](#panes-and-tabs).
+
+AO does not support manual agent groups. AO deletes the group data that an earlier version saved on this device.
 
 ## Plan a task
 
@@ -125,12 +143,35 @@ Use review notes for a correction to the agreed result. If the requirement chang
 If the request adds an independent result, create a separate task. Add a dependency only if one result requires the other.
 Keep the decision in the task record, even if you discuss it in chat.
 
+## Assess a task
+
+Each new task has an assessment. A planner agent sets it. You can change any attribute.
+Select **Edit** on a task. Change the **Assessment** group. Save the task.
+
+- **Judgement** and **Risk** are `low`, `medium` or `high`. **Scope** is `small`, `medium` or `large`.
+- A large scope means that the task must be split. AO shows a note and suggests a split when the task is created.
+- A high risk needs your review. If you give no other reviewer, you review the task.
+- **Skills** are tags. **Allowed agents** is an optional strict list. Only an agent on the list can claim the task. An empty list allows every agent. The details show **Not set**.
+- **Reason** is one sentence.
+- A task that was made before this feature shows **Not assessed**. Set all of judgement, risk, scope and reason to add an assessment.
+- The task details show **Review outcome**: approved first time, returned, or approved after a return.
+
 ## Archive tasks
 
 Select **Archive** on a completed or cancelled task. You can archive a group when all its tasks are completed or cancelled.
 Select **Archived tasks** in the task filter to see archived items and select **Restore** to return them to the active view.
 Archiving a group includes its subtasks. Restore the group to restore its subtasks.
 AO retains results, history and dependency links. A completed prerequisite still satisfies its dependents after you archive it.
+
+## Release a claim
+
+Sometimes the session that claimed a task stops, and the task stays claimed. Only you can release such a claim from the desktop. An agent can release only a task that it owns.
+
+1. Select **Release** on a running task, or on a task in **Stranded claims**. AO shows **Stranded claims** above the task list when the session of the owner stopped.
+2. Enter a reason. For a stranded claim, AO suggests one.
+3. Select **Release**. The task opens again, and any agent can claim it.
+
+AO records each release as a queue event with the actor, the reason and the time. AO does not show a claim as stranded when it cannot read the machine of the owner, for example when the-closet is offline.
 
 ## Understand readiness
 
@@ -162,25 +203,68 @@ You can brainstorm before assigning any work. When ready, ask the agent to creat
 
 The managed session receives its own authenticated queue identity and uses the [task CLI](task-cli.md). Claiming belongs to the agent. Asking an agent to plan work does not itself claim a task.
 
+## Follow a task's pull requests
+
+Put `Task: T-N` on its own line in the pull request description. Replace T-N with
+the task ID. When a session opens or claims a pull request, its daemon links
+the pull request to the task that the session owned at that time.
+
+The task tree shows the repository, pull request number, state, and CI state.
+Select a pull request to open it. A split parent includes the pull requests of its
+subtasks. In the session or pull request view, select the task ID and title to open the task.
+The desktop shows an unknown state until the daemon has observed the pull request.
+
+The task owner, the principal and planners can add or remove a link with
+`ao task link-pr TASK URL` and `ao task unlink-pr TASK URL`.
+Use `ao task submit TASK --rev N --result TEXT --pr URL` to add a link during submission.
+Submission includes the task's linked pull requests in the evidence.
+When a pull request merges, the link shows the new state. The task keeps its current state.
+
 Click an existing conversation in the sidebar to return to the same native session on its original host. The chat opens as a tab. See [Panes and tabs](#panes-and-tabs) to show tasks and chats side by side.
 
 ## Agent roles
 
-Each agent in a shared project has one queue role: **Worker**, **Planner** or **Orchestrator**. New agents and agents that existed before roles are workers. The role shows after the provider in the agent list.
+Each agent in a shared project has one queue role: **Worker**, **Planner** or **Orchestrator**. New agents and agents that existed before roles are workers. The agent list puts the agent in the group of its role.
 
 | Role | Queue permissions |
 | --- | --- |
 | Worker | Create tasks, claim and submit work, and edit, move or change dependencies of open tasks that it created. |
 | Planner | The worker permissions, and edit, move and change dependencies of all open tasks, also tasks that you or other agents created. |
-| Orchestrator | The worker permissions. Task T-12 adds the orchestrator instructions. |
+| Orchestrator | The worker permissions. The orchestrator instructions tell the agent to monitor task states, blockers and messages and to coordinate through task messages. |
 
-Only you can archive, restore or cancel a task, or review a task that requests your review. A planner cannot do these actions.
+Only you can archive, restore or cancel a task, release a task that another agent owns, or review a task that requests your review. A planner cannot do these actions.
 
 To choose the role of a new agent, use the role list under the composer before you send the first message. Worker is the default. To change the role of an agent, open the agent menu (**…**) in the agent list and select a role. The change applies immediately. If the agent has not used the queue yet, the queue keeps the role and applies it when the agent first uses the queue.
 
 An agent can ask for a role change for itself or for another agent in the same project with `ao task role request AGENT ROLE --reason TEXT`. A request does not change the role. Pending requests show under **Role requests** above the agent list. Select **Approve** to apply the role or **Deny** to keep the current role. An agent cannot set, approve or deny a role.
 
 The queue records each request, approval, denial and direct change as an event with the actor and the time. `ao task role list --json` shows the roles, the last 50 requests and the roles that wait for an agent to use the queue.
+
+When you change the role of a chat, AO sends the new queue instructions to that chat. AO checks the roles each 15 seconds. If the chat is busy, AO sends the instructions when the chat is idle. The message replaces the queue instructions that the chat got at start.
+
+## What an agent gets at start
+
+When a Claude Code, Codex, Muse or Agy chat starts in a shared project, AO asks the queue home for the queue context of that chat. The start instructions contain:
+
+- The queue identity, the role and the supervisor of the agent.
+- The instructions for that role.
+- A table of the queue actions, the `ao task` commands and the permission of the role for each action.
+- The task format of the running queue: the definition types and sections, the limits, the create fields and the batch JSON format. The queue home makes this text from its own validation code, so the text agrees with the queue that checks the commands.
+- The Datashard memory namespace of the project and the path of its memory policy.
+
+The start text is short. The agent runs `ao task guide --json` for the full reference: the field instructions, a batch example, the error codes and the instructions of all roles. See [Read your queue context](task-cli.md#read-your-queue-context).
+
+If the queue home does not answer at start, the chat gets a short text that tells it to run `ao task guide --json` before it uses the queue.
+
+### Queue version warning
+
+Each queue response gives the queue contract of the queue home. A response without a contract comes from contract 1. When the contract of the queue home is different from the contract of this desktop, AO shows a warning above the agent list. The chat also gets a warning in its start instructions. Then some commands or task fields in the instructions can fail. Install the same AO version on all machines to remove the warning.
+
+### Project memory
+
+The repository contains `.datashard.json`. This file names the Datashard namespace of the project. It contains no machine path and no credentials. Each machine finds its memory root in `DATASHARD_MEMORY_ROOT`.
+
+At start, AO makes sure that the chat worktree has the same binding as the project checkout. If the worktree has no binding, AO copies it from the checkout. If the two bindings name different namespaces, AO does not change the worktree, and the start instructions tell the agent to tell you. The start instructions give the path of `projects/<namespace>/POLICY.md` in the memory root. If `DATASHARD_MEMORY_ROOT` is not set on the machine, the instructions say so.
 
 ## Monitor work and usage
 

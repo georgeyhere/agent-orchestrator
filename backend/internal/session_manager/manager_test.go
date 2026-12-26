@@ -29,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 var ctx = context.Background()
@@ -223,6 +224,18 @@ func (f *fakeStore) UpdateSessionModel(_ context.Context, id domain.SessionID, m
 		return false, nil
 	}
 	rec.Metadata.Model = model
+	f.sessions[id] = rec
+	return true, nil
+}
+func (f *fakeStore) UpdateSessionEffort(_ context.Context, id domain.SessionID, effort string) (bool, error) {
+	if f.updateSessionErr != nil {
+		return false, f.updateSessionErr
+	}
+	rec, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	rec.Metadata.Effort = effort
 	f.sessions[id] = rec
 	return true, nil
 }
@@ -5231,6 +5244,41 @@ func TestPersistChatModel(t *testing.T) {
 	}
 }
 
+// TestPersistChatEffort checks that a ChatUI effort choice reaches the session
+// metadata without a change to the model or the resume identity.
+func TestPersistChatEffort(t *testing.T) {
+	m, st, _, _ := newManager()
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID:        "mer-1",
+		ProjectID: "mer",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{
+			AgentSessionID: "claude-native-1",
+			Model:          "opus",
+			Effort:         "medium",
+		},
+		Activity: domain.Activity{State: domain.ActivityActive},
+	}
+
+	if err := m.PersistChatEffort(ctx, "mer-1", " high "); err != nil {
+		t.Fatalf("PersistChatEffort: %v", err)
+	}
+	rec := st.sessions["mer-1"]
+	if rec.Metadata.Effort != "high" || rec.Metadata.Model != "opus" || rec.Metadata.AgentSessionID != "claude-native-1" {
+		t.Fatalf("metadata = %+v, want effort high with model and resume identity kept", rec.Metadata)
+	}
+	if err := m.PersistChatEffort(ctx, "mer-1", ""); err != nil {
+		t.Fatalf("PersistChatEffort(empty): %v", err)
+	}
+	if st.sessions["mer-1"].Metadata.Effort != "" {
+		t.Fatalf("cleared effort = %q, want provider default", st.sessions["mer-1"].Metadata.Effort)
+	}
+	if err := m.PersistChatEffort(ctx, "missing", "low"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("PersistChatEffort(missing) = %v, want ErrNotFound", err)
+	}
+}
+
 func TestRestore_ForwardsManagerDataDir(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
@@ -6088,6 +6136,7 @@ func TestSpawn_DefaultBranchFetchFailureDoesNotBlockWorkerSpawn(t *testing.T) {
 func TestSpawn_DefaultsBranchUnderDevNamespaceForDevDataDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	m, st, _, _ := newManager()
 	m.dataDir = filepath.Join(home, ".ao", "dev", "data")
 
@@ -6111,6 +6160,7 @@ func TestSpawn_DefaultsBranchUnderDevNamespaceForDevDataDir(t *testing.T) {
 func TestSpawn_ExplicitBranchBypassesDevNamespace(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	m, st, _, _ := newManager()
 	m.dataDir = filepath.Join(home, ".ao", "dev", "data")
 
@@ -8439,11 +8489,17 @@ func TestSpawnAndRestore_PrependsResolvedBinaryAndNodeDirsToRuntimePATH(t *testi
 	// The daemon-dir pin stays at the HEAD: the agent binary is launched by
 	// absolute path and does not need its directory first, but a bare `ao` in
 	// the session must resolve to this daemon (see restorePinnedDir).
-	want := strings.Join([]string{filepath.Dir(daemonExe), binDir, nodeDir, "/usr/bin"}, string(os.PathListSeparator))
+	wantDirs := []string{filepath.Dir(daemonExe), binDir, nodeDir, "/usr/bin"}
+	if runtime.GOOS == "windows" {
+		// The product looks for a node runtime folder only on POSIX systems.
+		wantDirs = []string{filepath.Dir(daemonExe), binDir, "/usr/bin"}
+	}
+	want := strings.Join(wantDirs, string(os.PathListSeparator))
 
 	for _, operation := range []string{"spawn", "restore"} {
 		t.Run(operation, func(t *testing.T) {
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("PATH", "/usr/bin")
 			t.Setenv("VOLTA_HOME", filepath.Join(home, ".volta"))
 			t.Setenv("FNM_DIR", filepath.Join(home, ".fnm"))
@@ -8510,6 +8566,7 @@ func TestSpawn_LaunchBinaryDirDoesNotShadowDaemonAO(t *testing.T) {
 }
 
 func TestSpawn_DoesNotAddNodeRuntimeForNativeBinary(t *testing.T) {
+	daemonExe := testenv.AbsPath("/ao/bin/ao")
 	t.Setenv("PATH", "/usr/bin")
 	home := t.TempDir()
 	binDir := filepath.Join(home, "native", "bin")
@@ -8533,7 +8590,7 @@ func TestSpawn_DoesNotAddNodeRuntimeForNativeBinary(t *testing.T) {
 			}
 			return agentBin, nil
 		},
-		Executable: func() (string, error) { return "/ao/bin/ao", nil },
+		Executable: func() (string, error) { return daemonExe, nil },
 	})
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatalf("Spawn: %v", err)
@@ -8541,7 +8598,7 @@ func TestSpawn_DoesNotAddNodeRuntimeForNativeBinary(t *testing.T) {
 	if nodeLookups != 0 {
 		t.Fatalf("node LookPath calls = %d, want 0 for native binary", nodeLookups)
 	}
-	want := strings.Join([]string{"/ao/bin", binDir, "/usr/bin"}, string(os.PathListSeparator))
+	want := strings.Join([]string{filepath.Dir(daemonExe), binDir, "/usr/bin"}, string(os.PathListSeparator))
 	if got := rt.lastCfg.Env["PATH"]; got != want {
 		t.Fatalf("runtime env PATH = %q, want %q", got, want)
 	}

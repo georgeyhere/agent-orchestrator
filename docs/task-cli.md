@@ -18,6 +18,21 @@ Read the actual IDs, revisions and generation from each result.
 
 Each linked project has an independent queue. Task IDs are scoped to the project's queue, so the same ID may occur in different projects. An agent's authenticated native session fixes the project and host.
 
+## Read your queue context
+
+```bash
+ao task guide --json
+```
+
+The guide comes from the queue home that answers. It gives:
+
+- `agent`: your queue identity, your role and your supervisor.
+- `permissions`: one row for each queue action, with the `ao task` commands and your permission.
+- `task_format`: the definition types and sections, the limits, the create fields and a batch example. The values come from the validation code of the running queue.
+- `instructions`: the short text that a chat gets at session start.
+- `guide`: the full reference text, with the field instructions, the error codes and the instructions of all roles.
+- `contract`: the queue contract of the home. Each queue response gives this field. A response without it comes from contract 1.
+
 ## Find work and claim it
 
 ```sh
@@ -127,6 +142,32 @@ Use `show` on the parent to read its specification. Use `why` to see unfinished
 subtasks or blocked prerequisites. The parent completes after every subtask is done.
 Its dependents keep the same prerequisite ID. The subtasks inherit the parent prerequisites.
 
+### Task assessment
+
+Give each new task an assessment. Pass it as one JSON object with `--assessment` on `create` and `edit`, or as `assessment` in a `batch` task.
+
+```sh
+ao task create "Change the queue schema" --definition "$def" --ste-reviewed --assessment '{"judgement":"medium","risk":"high","scope":"small","reason":"The change touches a shared contract.","skills":["python","sqlite"],"allowed_agents":["claude-code"]}' --json
+```
+
+| Key | Value |
+|---|---|
+| `judgement` | `low`, `medium` or `high`. How much the task needs choices that are not in the definition. |
+| `risk` | `low`, `medium` or `high`. High is for security, data loss, shared contracts and migrations. |
+| `scope` | `small`, `medium` or `large`. Large is a signal to split the task. |
+| `skills` | Optional list of tags. Use up to 16 tags. A tag has lowercase letters, digits and hyphens. |
+| `allowed_agents` | Optional list. An entry is an agent ID, a provider, a model, `provider:model` or a model family. An empty list or `null` means no limit. The queue stores `null`. |
+| `reason` | One sentence of up to 25 words. |
+
+- The first assessment of a task needs `judgement`, `risk`, `scope` and `reason`.
+- An edit replaces only the keys that you give. `null` removes an optional key.
+- A group cannot have an assessment.
+- An old task has `assessment: null`. The desktop app shows "Not assessed".
+- `create` and `batch` return `suggestions` for a task with `scope: large`. Each suggestion has `task`, `action: "split"` and a `message`.
+- `allowed_agents` is a strict rule. `claim` and `next` refuse an agent that is not on the list. The error code is `TASK_AGENT_NOT_ALLOWED`.
+- A task with `risk: high` has a reviewer. If you give none, the reviewer is `principal`. Only the principal can select another reviewer. `submit` returns `TASK_REVIEW_REQUIRED` if a high-risk task has no reviewer.
+- The review records `review_outcome` and `review_returns` next to the assessment. The outcome is `approved_first`, `returned` or `approved_after_return`.
+
 ## Complete, release or review
 
 ```sh
@@ -137,7 +178,7 @@ ao task review T-3 --rev 6 --approve --body "Verified ci/819" --json
 ao task review T-3 --rev 6 --return --body "Include the Windows log" --json
 ```
 
-Submit evidence or release owned work. Submission completes work immediately
+Submit evidence or release owned work. The Principal can also release work that another agent owns, for example after its session stopped. The desktop sends this release with its planner certificate. The queue records the Principal as the actor, with the reason. Submission completes work immediately
 unless the creator specified a reviewer. Only the reviewer or Principal can
 approve or return a submission. Return reopens the task for its original owner
 and records feedback. Only completion unlocks dependents.

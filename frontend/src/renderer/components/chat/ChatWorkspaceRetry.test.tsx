@@ -194,6 +194,71 @@ describe("ChatWorkspace retry", () => {
 		expect(retry).toHaveBeenCalledTimes(1);
 	});
 
+	it("offers to stop an old chat process that accepts no connections", async () => {
+		const resume = vi.fn();
+		const stopAndResume = vi.fn();
+		render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={resume}
+				onStopHostAndResume={stopAndResume}
+				resumeError="The old chat process of this session (PID 7) still runs, but it does not accept connections. Stop it and resume the agent."
+				resumeCanStopHost
+			/>,
+		);
+		expect(screen.getByText("The agent resumes from the last saved conversation. The turn that was in progress can be lost.")).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "Stop old process and resume" }));
+		expect(stopAndResume).toHaveBeenCalledTimes(1);
+		expect(resume).not.toHaveBeenCalled();
+	});
+
+	it("does not offer to stop the chat process without the daemon's permission", () => {
+		render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={vi.fn()}
+				onStopHostAndResume={vi.fn()}
+				resumeError="Orchestrator cannot confirm that the old chat process of this session stopped."
+				resumeCanStopHost={false}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Stop old process and resume" })).not.toBeInTheDocument();
+		expect(screen.queryByText(/The turn that was in progress can be lost/)).not.toBeInTheDocument();
+	});
+
+	it("shows the new-session action next to a failed resume that no stop can fix", () => {
+		render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={vi.fn()}
+				resumeError="Orchestrator cannot confirm that the old chat process of this session stopped."
+				replaceAction={<button type="button">Start a new session here</button>}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Start a new session here" })).toBeVisible();
+	});
+
+	it("shows no new-session action without a failed resume, or while the chat is open elsewhere", () => {
+		const { rerender } = render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={vi.fn()}
+				replaceAction={<button type="button">Start a new session here</button>}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Start a new session here" })).not.toBeInTheDocument();
+		rerender(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={vi.fn()}
+				resumeError="open elsewhere"
+				resumeOpenElsewhere
+				replaceAction={<button type="button">Start a new session here</button>}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Start a new session here" })).not.toBeInTheDocument();
+	});
+
 	it("reads open elsewhere from the flag, not the message text", () => {
 		render(
 			<ChatWorkspace

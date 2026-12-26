@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestBridgeConversationToCLIAndACP(t *testing.T) {
@@ -142,6 +144,7 @@ func TestBridgeRequiresSourceDatabase(t *testing.T) {
 func TestGeminiHomePrefersSessionThenDaemonThenDefault(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("GEMINI_HOME", "")
 	if got, _ := GeminiHome(nil); got != filepath.Join(home, ".gemini") {
 		t.Errorf("default GeminiHome = %q", got)
@@ -247,6 +250,7 @@ func TestBridgeSyncsBrainDeletionsAndAbsentFolder(t *testing.T) {
 }
 
 func TestBridgeBrainHandlesExistingSymlinksSafely(t *testing.T) {
+	testenv.RequireSymlink(t)
 	home := t.TempDir()
 	const id = "conv-symlink-safe"
 

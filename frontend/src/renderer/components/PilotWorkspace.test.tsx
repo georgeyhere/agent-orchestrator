@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { aoBridge } from "../lib/bridge";
-import { PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import { PILOT_PROJECT, type PilotTask, type PilotTaskPR } from "../../shared/pilot-tree";
 import type { WorkspaceSummary } from "../types/workspace";
 import { PilotMachinePicker, PilotWorkspace, filterTasks } from "./PilotWorkspace";
 
@@ -11,13 +11,25 @@ import { dependencyLayout } from "./PilotDependencies";
 import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 import { PILOT_LAYOUT_STORAGE_KEY, usePilotLayoutStore } from "../stores/pilot-layout-store";
-import { initialLayout, type PilotLayout } from "../lib/pilot-layout";
+import { initialLayout, panes, tabKey, type PilotLayout } from "../lib/pilot-layout";
 
 it("checks for desktop updates from the task workspace", async () => {
 	const check = vi.spyOn(aoBridge.updates, "check").mockResolvedValue(undefined);
 	mount(true);
 	fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
 	expect(check).toHaveBeenCalledOnce();
+});
+
+it("keeps the same hooks when the shared host appears after the first render", async () => {
+	const local = [{ id: PILOT_PROJECT, name: "Shared tasks", sessions: [] } as unknown as WorkspaceSummary];
+	const tree = (remoteId?: string) => <QueryClientProvider client={client}><TooltipProvider>
+		<PilotWorkspace remoteId={remoteId} local={local} connected composing={false} sidebarOpen onRetry={vi.fn()}><p>Plain</p></PilotWorkspace>
+	</TooltipProvider></QueryClientProvider>;
+	const client = new QueryClient();
+	const view = render(tree());
+	expect(screen.getByText("Plain")).toBeTruthy();
+	view.rerender(tree("paired"));
+	expect(await screen.findByRole("tab", { name: /Shared tasks/ })).toBeTruthy();
 });
 
 it("lays out prerequisites left to right without duplicating a shared node", () => {
@@ -84,6 +96,18 @@ it("switches project queues and scopes the chat target and details by project", 
 	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: "aoq-notes", host: undefined } });
 });
 
+it("opens the memory of a project in its own tab, and not for the shared tasks project", async () => {
+	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor: "principal", progress: { done: 0, total: 0 }, tasks: [] });
+	const local = [PILOT_PROJECT, "aoq-notes"].map(id => ({ id, name: id === PILOT_PROJECT ? "Shared tasks" : "Notes", sessions: [] } as unknown as WorkspaceSummary));
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+		<PilotWorkspace remoteId="paired" local={local} connected composing={false} sidebarOpen onRetry={vi.fn()}>{null}</PilotWorkspace>
+	</TooltipProvider></QueryClientProvider>);
+	expect(screen.queryByRole("button", { name: "Open Shared tasks memory" })).toBeNull();
+	fireEvent.click(await screen.findByRole("button", { name: "Open Notes memory" }));
+	expect(await screen.findByRole("tab", { name: /Notes memory/ })).toBeTruthy();
+	expect(await screen.findByRole("region", { name: "Notes memory" })).toBeTruthy();
+});
+
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("./ui/resizable", () => ({
@@ -104,7 +128,7 @@ vi.mock("../lib/session-view-chunk", () => ({
 vi.mock("./CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 beforeEach(() => usePilotLayoutStore.setState({ layout: initialLayout(PILOT_PROJECT, "p1") }));
 afterEach(() => {
-	localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-groups." + PILOT_PROJECT); localStorage.removeItem(PILOT_LAYOUT_STORAGE_KEY);
+	localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-collapsed"); localStorage.removeItem(PILOT_LAYOUT_STORAGE_KEY);
 	cleanup(); vi.restoreAllMocks(); navigate.mockReset();
 });
 
@@ -119,6 +143,68 @@ it("archives closed work and can select the archived view", async () => {
 	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "archive", id: task.id, revision: 3 }), PILOT_PROJECT);
 	fireEvent.change(screen.getByLabelText("Task archive"), { target: { value: "archived" } });
 	expect(screen.queryByText(task.title)).toBeNull();
+});
+
+const claimed = { ...leaf, parent: null, revision: 4, owner: "claude-1" };
+const agent = (session: string | null, host = "pc") => ({ id: "claude-1", tier: "worker", role: "worker", provider: "claude-code", revision: 1, host, session });
+const roles = (...agents: ReturnType<typeof agent>[]) => ({ actor: "principal", agents, requests: [], presets: [] });
+
+it("lets the principal release a claim with a reason, and refuses an empty reason", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("same")));
+	mount(true, undefined, "principal", [claimed]);
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...claimed, state: "open", owner: null, revision: 5 } });
+	fireEvent.click(await screen.findByRole("button", { name: "Release T-2" }));
+	// The session still runs, so the dialog starts with no reason.
+	const reason = await screen.findByLabelText("Reason");
+	expect((reason as HTMLTextAreaElement).value).toBe("");
+	expect((screen.getByRole("button", { name: "Release" }) as HTMLButtonElement).disabled).toBe(true);
+	fireEvent.change(reason, { target: { value: "  The owner is idle.  " } });
+	fireEvent.click(screen.getByRole("button", { name: "Release" }));
+	await screen.findByText("T-2 released");
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "release", id: "T-2", revision: 4, reason: "The owner is idle." }), PILOT_PROJECT);
+	expect(screen.queryByLabelText("Reason")).toBeNull();
+	expect(screen.queryByLabelText("Stranded claims")).toBeNull();
+});
+
+it("shows the claims of a stopped session to the principal and releases one", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("gone")));
+	mount(true, undefined, "principal", [claimed]);
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...claimed, state: "open", owner: null, revision: 5 } });
+	const panel = await screen.findByRole("region", { name: "Stranded claims" });
+	expect(panel.textContent).toContain("T-2 · Run native check");
+	expect(panel.textContent).toContain("claude-1");
+	expect(screen.getByText(/Owner stopped/)).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "Release stranded T-2" }));
+	// The reason starts with the cause. The principal can send it as it is.
+	expect((await screen.findByLabelText("Reason") as HTMLTextAreaElement).value).toBe("The session that claimed this task stopped.");
+	fireEvent.click(screen.getByRole("button", { name: "Release" }));
+	await screen.findByText("T-2 released");
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "release", id: "T-2", reason: "The session that claimed this task stopped." }), PILOT_PROJECT);
+});
+
+it("keeps the dialog open and shows the error when the home refuses a release", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("same")));
+	mount(true, undefined, "principal", [claimed]);
+	vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ code: "TASK_STALE", error: "Stale" });
+	fireEvent.click(await screen.findByRole("button", { name: "Release T-2" }));
+	fireEvent.change(await screen.findByLabelText("Reason"), { target: { value: "Idle." } });
+	fireEvent.click(screen.getByRole("button", { name: "Release" }));
+	expect((await screen.findByRole("alert")).textContent).toContain("This task has changed");
+	expect(screen.getByLabelText("Reason")).toBeTruthy();
+});
+
+it("does not call a running session stranded, and gives agents no release action", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("same"), { ...agent("gone", "the-closet"), id: "other" }));
+	mount(true, undefined, "pc-worker", [claimed]);
+	await screen.findByText("Run native check");
+	expect(screen.queryByRole("button", { name: "Release T-2" })).toBeNull();
+	expect(screen.queryByRole("region", { name: "Stranded claims" })).toBeNull();
+	cleanup();
+	// A principal still sees no stranded claim while the owner's session runs.
+	mount(true, undefined, "principal", [claimed]);
+	await screen.findByRole("button", { name: "Release T-2" });
+	expect(screen.queryByRole("region", { name: "Stranded claims" })).toBeNull();
+	expect(screen.queryByText(/Owner stopped/)).toBeNull();
 });
 
 it("keeps the path to a matching task without altering the source tree", () => {
@@ -162,29 +248,61 @@ it("keeps other creators' plans read-only without desktop enrollment", async () 
 	expect(screen.queryByLabelText("Edit T-1")).toBeNull();
 });
 
-it("groups agents from either machine without mixing identical session IDs", async () => {
-	mount(true);
-	fireEvent.click(await screen.findByRole("button", { name: "Add group" }));
-	fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Build team" } });
-	fireEvent.click(screen.getByRole("button", { name: "Save group" }));
-	const groupSelect = screen.getByLabelText("Move Remote chat to group") as HTMLSelectElement;
-	const id = groupSelect.options[1].value;
-	fireEvent.change(groupSelect, { target: { value: id } });
-	expect((screen.getByLabelText("Move Local chat to group") as HTMLSelectElement).value).toBe("");
-	const group = screen.getByRole("button", { name: "Build team, 1 agent" });
-	fireEvent.click(group);
+it("groups every shared project's agents by project and role, and keeps the collapsed state", async () => {
+	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor: "pc-worker", progress: group.progress, tasks: [group] });
+	const other = (hostId?: string) => ({ id: "aoq-other", name: "Other project", hostId,
+		sessions: [{ id: "o1", title: "Other worker", kind: "worker", provider: "codex" }] }) as WorkspaceSummary;
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+		<PilotWorkspace remoteId="paired" connected composing sidebarOpen onRetry={vi.fn()}
+			local={[{ id: PILOT_PROJECT, sessions: [{ id: "p-orch", title: "Lead", kind: "orchestrator", provider: "claude-code" }, { id: "w1", title: "Local chat", kind: "worker", provider: "codex" }] } as WorkspaceSummary, other()]}
+			remote={[{ id: PILOT_PROJECT, hostId: "paired", sessions: [{ id: "w1", title: "Remote chat", kind: "worker", provider: "codex" }] } as WorkspaceSummary]}>
+			<div />
+		</PilotWorkspace>
+	</TooltipProvider></QueryClientProvider>);
+	// Agents of a project that is not selected show too, and each project lists its roles.
+	expect(await screen.findByText("Other worker")).toBeTruthy();
+	const shared = within(screen.getByRole("region", { name: "Shared tasks" }));
+	expect(shared.getByRole("group", { name: "Shared tasks Orchestrator" })).toBeTruthy();
+	expect(shared.getByRole("group", { name: "Shared tasks Worker" })).toBeTruthy();
+	expect(shared.getByText("Remote chat")).toBeTruthy();
+	expect(shared.getByText("Local chat")).toBeTruthy();
+	expect(within(screen.getByRole("region", { name: "Other project" })).getByRole("group", { name: "Other project Worker" })).toBeTruthy();
+	// Collapse a role group, then a project group. AO saves both on the device.
+	fireEvent.click(shared.getByRole("button", { name: "Worker, 2 agents" }));
 	expect(screen.queryByText("Remote chat")).toBeNull();
-	expect(screen.getByText("Local chat")).toBeTruthy();
-	const layout = JSON.parse(localStorage.getItem("ao.pilot.agent-groups." + PILOT_PROJECT)!);
-	expect(layout.groups[0].collapsed).toBe(true);
-	fireEvent.click(screen.getByRole("button", { name: "Remove Build team" }));
-	expect(screen.getByText("Remote chat")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "Other project, 1 agent" }));
+	expect(screen.queryByText("Other worker")).toBeNull();
+	expect(JSON.parse(localStorage.getItem("ao.pilot.agent-collapsed")!).sort()).toEqual([PILOT_PROJECT + "/worker", "aoq-other"]);
+	cleanup();
+});
+
+it("removes the data of the old manual agent groups", async () => {
+	localStorage.setItem("ao.pilot.agent-groups." + PILOT_PROJECT, "{}");
+	mount(true);
+	await screen.findByText("Local chat");
+	expect(localStorage.getItem("ao.pilot.agent-groups." + PILOT_PROJECT)).toBeNull();
+	expect(screen.queryByRole("button", { name: "Add group" })).toBeNull();
+});
+
+it("shows PR and CI state on a task and opens that task from its session", async () => {
+	const request: PilotTaskPR = {
+		task_id: "T-2", url: "https://github.com/owner/repo/pull/17", number: 17, repository: "owner/repo",
+		session: "same", host: "pc", state: "open", ci: "pending",
+	};
+	const task = { ...leaf, pull_requests: [request] };
+	mount(true, undefined, "principal", [{ ...group, children: [task] }]);
+	const link = await screen.findByRole("link", { name: "owner/repo #17" });
+	expect(link).toHaveAttribute("href", request.url);
+	expect(screen.getByText("Open · Pending")).toBeVisible();
+	fireEvent.click(screen.getByText("Local chat"));
+	fireEvent.click(await screen.findByRole("button", { name: "T-2 · Run native check" }));
+	expect(screen.getByText(task.title).closest("button")).toHaveAttribute("aria-current", "true");
 });
 
 it("lists orchestrator sessions in the agent list with an Orchestrator label", async () => {
 	mount(true, undefined, "pc-worker", [group], [{ id: "proj-orchestrator-1", title: "Project orchestrator", kind: "orchestrator", provider: "claude-code" }]);
 	expect(await screen.findByText("Project orchestrator")).toBeTruthy();
-	expect(screen.getByText(/Claude · Orchestrator/)).toBeTruthy();
+	expect(screen.getByRole("group", { name: "Shared tasks Orchestrator" })).toBeTruthy();
 	expect(screen.queryByText(/Local chat.*Orchestrator/)).toBeNull();
 });
 
@@ -428,4 +546,141 @@ it("does not open a closed tab again when its URL arrives late", async () => {
 	rerender({ routeProject: "aoq-notes", composing: true });
 	expect(paneTabs()).toEqual([["Shared tasks"]]);
 	expect(navigate).toHaveBeenLastCalledWith({ to: "/" });
+});
+
+it("shows an old task as not assessed and an assessed task with its review outcome", async () => {
+	const assessed = { ...leaf, id: "T-4", parent: null, title: "Risky change", reviewer: "principal", review_outcome: "approved_after_return",
+		review_returns: 2, assessment: { judgement: "medium", risk: "high", scope: "large", reason: "It changes a shared contract.",
+			skills: ["go"], allowed_agents: ["claude-code"] } };
+	const old = { ...leaf, id: "T-5", parent: null, title: "Old task" };
+	mount(true, undefined, "principal", [assessed, old]);
+	await screen.findByText("Risky change");
+	for (const name of ["Risky change", "Old task"]) fireEvent.click(screen.getByText(name));
+	expect(screen.getByText("Judgement medium · Risk high · Scope large")).toBeTruthy();
+	expect(screen.getByText("It changes a shared contract.")).toBeTruthy();
+	expect(screen.getByText("Approved after 2 returns")).toBeTruthy();
+	expect(screen.getByText("Not assessed")).toBeTruthy();
+	expect(screen.getByText(/High risk/)).toBeTruthy();
+});
+
+it("lets the principal create an assessed task and change one attribute", async () => {
+	mount(true, undefined, "principal");
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: leaf });
+	await screen.findByText("Parent");
+	fireEvent.click(screen.getByText("New task"));
+	fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Plan the move" } });
+	for (const label of ["Objective", "Inputs", "Implementation", "Deliverables", "Verification"]) {
+		fireEvent.change(screen.getByLabelText(label), { target: { value: label } });
+	}
+	// A part of an assessment is not enough.
+	fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "high" } });
+	expect(screen.getByText(/Set the judgement, the risk, the scope and the reason/)).toBeTruthy();
+	expect((screen.getByRole("button", { name: "Create task" }) as HTMLButtonElement).disabled).toBe(true);
+	fireEvent.change(screen.getByLabelText("Judgement"), { target: { value: "low" } });
+	fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "large" } });
+	expect(screen.getByText(/This task is large/)).toBeTruthy();
+	expect(screen.getByText(/reviewed by you/)).toBeTruthy();
+	fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "It moves data." } });
+	fireEvent.change(screen.getByLabelText("Skills"), { target: { value: "go, desktop-verify" } });
+	fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", assessment: {
+		judgement: "low", risk: "high", scope: "large", reason: "It moves data.", skills: ["go", "desktop-verify"], allowed_agents: [],
+	} }), PILOT_PROJECT);
+});
+
+it("changes one attribute of an assessed task and keeps the others", async () => {
+	const task = { ...leaf, parent: null, title: "Assessed", revision: 3, creator: "principal", state: "open", owner: null, execution_host: null,
+		definition: { type: "execution" as const, objective: "O", inputs: "I", implementation: "M", deliverables: "D", verification: "V" },
+		assessment: { judgement: "low", risk: "low", scope: "small", reason: "The change is small.", skills: ["go"] } };
+	mount(true, undefined, "principal", [task]);
+	vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task, dependencies: [], dependents: [] });
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task });
+	fireEvent.click(await screen.findByRole("button", { name: "Edit T-2" }));
+	fireEvent.change(await screen.findByLabelText("Risk"), { target: { value: "high" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "edit", id: "T-2", revision: 3, assessment: {
+		judgement: "low", risk: "high", scope: "small", reason: "The change is small.", skills: ["go"], allowed_agents: [],
+	} }), PILOT_PROJECT);
+});
+
+it("shows an empty allowed-agents list as not set", async () => {
+	const task = { ...leaf, id: "T-6", parent: null, title: "Open to all", assessment: { judgement: "low", risk: "low", scope: "small",
+		reason: "The change is small.", skills: [], allowed_agents: null } };
+	mount(true, undefined, "principal", [task]);
+	fireEvent.click(await screen.findByText("Open to all"));
+	expect(screen.getByText("Allowed agents")).toBeTruthy();
+	expect(screen.getByText("Not set")).toBeTruthy();
+});
+
+const dependencyTree = (): PilotTask[] => {
+	const child = (id: string, parent: string, extra: Partial<PilotTask> = {}): PilotTask => ({ ...leaf, id, seq: Number(id.slice(2)), parent, state: "open", title: "Task " + id, ...extra });
+	const alpha = { ...group, id: "T-10", seq: 10, title: "Alpha", progress: { done: 0, total: 3 }, children: [
+		child("T-5", "T-10", { dependencies: ["T-4"] }), child("T-4", "T-10"), child("T-7", "T-10", { dependencies: ["T-4"] })] };
+	const beta = { ...group, id: "T-20", seq: 20, title: "Beta", progress: { done: 0, total: 1 }, children: [child("T-6", "T-20", { dependencies: ["T-4"] })] };
+	return [alpha, beta];
+};
+const row = (id: string) => within(document.getElementById("pilot-task-" + id)!);
+
+it("shows Ready and Waiting with the prerequisites, and what each task blocks", async () => {
+	mount(true, undefined, "principal", dependencyTree());
+	await screen.findByText("Task T-4");
+	const order = ["T-4", "T-5", "T-7"].map(id => document.getElementById("pilot-task-" + id)!);
+	expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(row("T-4").getByText("Ready")).toBeTruthy();
+	expect(row("T-5").getByText("Waiting")).toBeTruthy();
+	expect(row("T-5").getByText(/Waits for/).textContent).toBe("Waits for T-4");
+	const blocks = row("T-4").getByText("Blocks 3");
+	expect(blocks.getAttribute("title")).toBe("T-5, T-7, T-6");
+	expect(blocks.getAttribute("aria-label")).toBe("Blocks 3 tasks: T-5, T-7, T-6");
+	expect(row("T-4").queryByText(/Waits for/)).toBeNull();
+});
+
+it("filters by Ready and Waiting", async () => {
+	mount(true, undefined, "principal", dependencyTree());
+	await screen.findByText("Task T-4");
+	fireEvent.change(screen.getByLabelText("Filter tasks"), { target: { value: "waiting" } });
+	expect(screen.queryByText("Task T-4")).toBeNull();
+	expect(screen.getByText("Task T-5")).toBeTruthy();
+	fireEvent.change(screen.getByLabelText("Filter tasks"), { target: { value: "ready" } });
+	expect(screen.getByText("Task T-4")).toBeTruthy();
+	expect(screen.queryByText("Task T-5")).toBeNull();
+});
+
+it("opens a closed group and highlights the task when a label names it from another group", async () => {
+	const scroll = vi.fn();
+	Element.prototype.scrollIntoView = scroll;
+	mount(true, undefined, "principal", dependencyTree());
+	await screen.findByText("Task T-4");
+	fireEvent.click(screen.getByRole("button", { name: /Alpha/ }));
+	expect(screen.queryByText("Task T-4")).toBeNull();
+	fireEvent.click(row("T-6").getByRole("button", { name: "Show T-4" }));
+	expect((await screen.findByText("Task T-4")).closest("li")!.className).toContain("pilot-focus");
+	expect(scroll).toHaveBeenCalled();
+});
+
+it("moves the last tab of a pane to another pane from the tab menu, and the empty pane closes", async () => {
+	mount(true);
+	const [tasksTab] = await screen.findAllByRole("tab");
+	expect(panes(usePilotLayoutStore.getState().layout.root)).toHaveLength(2);
+	fireEvent.contextMenu(tasksTab);
+	// Move left and right are the only reorder items, and a pane with one tab cannot split.
+	expect(screen.queryByRole("menuitem", { name: "Move to a new pane on the right" })).toBeNull();
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Move to pane 2" }));
+	const layout = usePilotLayoutStore.getState().layout;
+	expect(panes(layout.root)).toHaveLength(1);
+	expect(panes(layout.root)[0].tabs.map(tabKey)).toEqual(["new", "tasks:" + PILOT_PROJECT]);
+	expect(layout.focused).toBe("p2");
+});
+
+it("splits a pane from the tab menu when the pane has more than one tab", async () => {
+	mount(true);
+	await screen.findAllByRole("tab");
+	// The new-agent form moves into the first pane, so that pane has two tabs and the other pane closes.
+	act(() => usePilotLayoutStore.getState().drop({ kind: "new", project: PILOT_PROJECT }, { pane: "p1", zone: "middle" }));
+	const [tasksTab] = await screen.findAllByRole("tab");
+	expect(screen.getAllByRole("tab")).toHaveLength(2);
+	fireEvent.contextMenu(tasksTab);
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Move to a new pane on the right" }));
+	const after = panes(usePilotLayoutStore.getState().layout.root);
+	expect(after.map(pane => pane.tabs.map(tabKey))).toEqual([["new"], ["tasks:" + PILOT_PROJECT]]);
 });
